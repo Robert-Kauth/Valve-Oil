@@ -9,10 +9,18 @@ from types import SimpleNamespace
 from installer.runtime import boot_path, errors, install_flow, progress, touch_ui, usb_install
 from installer.runtime.board_firmware import BoardAdmissionError
 from installer.runtime.errors import OperationCancelled
-from installer.runtime.manifest import load_manifest
+from installer.runtime.manifest import load_manifest, parse_manifest
 from installer.runtime.reporter import create_reporter
 from installer.runtime.run_log import LoggingReporter, RunLog
-from installer.tests.helpers import REPO_ROOT, add_merged_usr, fake_system_root, moonraker_urlopen, temp_path
+from installer.tests.helpers import (
+    REPO_ROOT,
+    add_merged_usr,
+    dpkg_status,
+    fake_system_root,
+    moonraker_urlopen,
+    package_with_dpkg_printer,
+    temp_path,
+)
 
 MANIFEST = load_manifest(REPO_ROOT / "installer/package.yaml")
 
@@ -40,16 +48,21 @@ def overview(**changes):
 
 
 class UsbInstallTests(unittest.TestCase):
-    def session(self, taps, *, run=None, found=None, state="standby", markers=(), refuse=None):
+    def session(self, taps, *, run=None, found=None, state="standby", markers=(), refuse=None, manifest=MANIFEST,
+                soc=("01.01.07.01", "QD_MAX4_SOC_01.01.07.01_20260907.deb"), packages=()):
+        """A session on a printer whose firmware manifest has QIDI's `soc` (version, file), or that has none and dpkg's
+        `packages`."""
         root = temp_path("usb-install")
         drive = root / "USB"
         (drive / "QD_Update").mkdir(parents=True)
         firmware_manifest = root / "update/firmware_manifest.json"
         firmware_manifest.parent.mkdir()
-        firmware_manifest.write_text(
-            '{"SOC": {"version": "01.01.07.01", "file": "QD_MAX4_SOC_01.01.07.01_20260907.deb"}}', encoding="utf-8")
+        if soc is not None:
+            firmware_manifest.write_text(f'{{"SOC": {{"version": "{soc[0]}", "file": "{soc[1]}"}}}}', encoding="utf-8")
+        (root / "dpkg-status").write_text(dpkg_status(*packages), encoding="utf-8")
         paths = SimpleNamespace(printer_data_root=root, firmware_manifest_path=firmware_manifest,
-                                moonraker_url="http://moonraker.invalid", installer_root=REPO_ROOT / "installer")
+                                dpkg_status_path=root / "dpkg-status", moonraker_url="http://moonraker.invalid",
+                                installer_root=REPO_ROOT / "installer")
         log = RunLog(root / "logs/valve-oil-usb.log")
         self.addCleanup(lambda: self.assertNotIn("usb.screen.failed", log.path.read_text(encoding="utf-8")))
         self.addCleanup(log.close)
@@ -79,7 +92,7 @@ class UsbInstallTests(unittest.TestCase):
 
         self.drive = drive
         self.restarted = []
-        session = usb_install.Session(paths=paths, manifest=MANIFEST, env={}, reporter=reporter, ui=self.ui,
+        session = usb_install.Session(paths=paths, manifest=manifest, env={}, reporter=reporter, ui=self.ui,
                                       hold=SimpleNamespace(password="pw"), drive=drive, dispatch=dispatch,
                                       log_path=log.path, urlopen=moonraker_urlopen(state),
                                       sleep=lambda seconds: None, no_restore_set_markers=markers)
@@ -235,6 +248,32 @@ class UsbInstallTests(unittest.TestCase):
         self.assertEqual(session.loop(), usb_install.QUIT)
         unsupported = dict(self.ui.screens[-1][1])
         self.assertIn("emptied", unsupported["text"])
+        self.assertEqual(self.calls, [])
+
+        # A firmware no release supports: the supported range is only what the USB installer can install on, so a
+        # printer without restore sets (QIDI's older platform, as the Q2) never widens it.
+        real = sorted(version for printer in MANIFEST.printers for version in printer.firmware)
+        with_legacy = parse_manifest(package_with_dpkg_printer())
+        for manifest in (MANIFEST, with_legacy):
+            with self.subTest(printers=[printer.id for printer in manifest.printers]):
+                session = self.session(["back_to_qidi"], manifest=manifest, soc=("09.09.09.09", "QD_MAX4_SOC_09.09.09.09_20270101.deb"))
+                self.assertEqual(session.loop(), usb_install.QUIT)
+                name, fields = self.ui.screens[-1]
+                self.assertEqual((name, fields["title"]), ("unsupported", "This QIDI firmware isn't supported yet"))
+                self.assertEqual(fields["rows"][-1], (f"Valve Oil {MANIFEST.package.version}",
+                                                      f"Supports {real[0]} to {real[-1]}"))
+
+        # A printer without restore sets installs over SSH only: QIDI's Offline Update would empty its update folder
+        # with nothing to put it back. Named, and refused before the update folder or anything else is touched.
+        session = self.session(["back_to_qidi"], manifest=with_legacy, soc=None,
+                               packages=(("qidi-legacy-system", "1.1.1", "install ok installed"),))
+        session._restore_update_folder = lambda: self.fail("the update folder was restored")
+        self.assertEqual(session.loop(), usb_install.QUIT)
+        self.assertEqual(self.ui.names(), ["checking", "unsupported"])
+        fields = self.ui.screens[-1][1]
+        self.assertEqual(fields["title"], "Install Valve Oil over SSH")
+        self.assertIn("install over SSH", fields["text"])
+        self.assertEqual(fields["rows"], [("This printer", "QIDI Legacy, QIDI firmware 1.1.1")])
         self.assertEqual(self.calls, [])
 
         # A board this release doesn't admit: named, with its issue link as a code.

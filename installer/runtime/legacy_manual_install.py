@@ -12,13 +12,12 @@ from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text
 from .install_screen import touchscreen_held
 from .interaction import confirm_yes
 from .mirror import mirror_tree, remove_tree, validate_managed_tree_source
-from .models import Manifest, RuntimePaths
+from .models import DEFAULT_CLIENT_SERVICE, Manifest, RuntimePaths
 from .path_safety import ensure_runtime_path_has_no_symlink_components, ensure_runtime_tree_has_no_symlinks
 from .rollback import RollbackJournal
 from .sudo import SudoError, authenticate_sudo, run_sudo_or_raise
 
 LEGACY_RESET_FIRMWARE_TOKEN = "legacy-manual-reset"
-QIDICLIENT_SERVICE = "qidi-client.service"
 LEGACY_MARKERS = (
     ("config/printer.cfg", "[include vo-macros/*.cfg]"),
     ("config/klipper-macros-qd/filament.cfg", "[gcode_macro OPTIMIZED_CUT_FILAMENT]"),
@@ -101,11 +100,14 @@ def maybe_reset_legacy_manual_install(
         reporter.line(messages.LEGACY_MANUAL_INSTALL_DRY_RUN)
         return report
 
+    # The printer's touchscreen app, which reads the config it restores.
+    printer = manifest.printer_for_firmware(detected_firmware)
+    client_service = printer.client_service if printer is not None else DEFAULT_CLIENT_SERVICE
     if not confirm_yes(
         reporter=reporter,
         input_stream=input_stream,
         question=messages.LEGACY_MANUAL_INSTALL_PROMPT,
-        instruction=messages.LEGACY_MANUAL_INSTALL_PROMPT_INSTRUCTION,
+        instruction=messages.LEGACY_MANUAL_INSTALL_PROMPT_INSTRUCTION.format(service=client_service),
         cancel_message=messages.LEGACY_MANUAL_INSTALL_CANCELLED,
     ):
         raise OperationCancelled(messages.LEGACY_MANUAL_INSTALL_CANCELLED)
@@ -123,7 +125,7 @@ def maybe_reset_legacy_manual_install(
         backup_path=backup_path,
         detected_firmware=detected_firmware,
     )
-    _restart_qidiclient(reporter=reporter, input_stream=input_stream, environ=environ, run=run)
+    _restart_client(client_service, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
     reporter.line(messages.LEGACY_MANUAL_INSTALL_RESET_COMPLETE)
     reporter.debug(
         event="install.legacy_manual.reset_complete",
@@ -245,11 +247,12 @@ def _restore_stock_files(*, source_root: Path, paths: RuntimePaths, journal: Rol
             atomic_write_bytes(target, data, mode=0o644)
 
 
-def _restart_qidiclient(*, reporter, input_stream, environ: dict[str, str], run) -> None:
+def _restart_client(service: str, *, reporter, input_stream, environ: dict[str, str], run) -> None:
+    failed = messages.LEGACY_MANUAL_QIDICLIENT_RESTART_FAILED.format(service=service)
     if touchscreen_held():
         return  # the install starts the app when it ends (install_screen.py)
     if shutil.which("systemctl") is None:
-        raise LegacyManualInstallError(messages.LEGACY_MANUAL_QIDICLIENT_RESTART_FAILED)
+        raise LegacyManualInstallError(failed)
     if shutil.which("sudo") is None:
         raise LegacyManualInstallError(messages.AUTO_UPDATE_SUDO_MISSING)
     try:
@@ -260,11 +263,11 @@ def _restart_qidiclient(*, reporter, input_stream, environ: dict[str, str], run)
             input_stream=input_stream,
         )
         run_sudo_or_raise(
-            ["systemctl", "restart", QIDICLIENT_SERVICE],
-            messages.LEGACY_MANUAL_QIDICLIENT_RESTART_FAILED,
+            ["systemctl", "restart", service],
+            failed,
             run=run,
             password=sudo_password,
         )
     except SudoError as exc:
         raise LegacyManualInstallError(exc.message) from exc
-    reporter.line(messages.LEGACY_MANUAL_QIDICLIENT_RESTARTED)
+    reporter.line(messages.LEGACY_MANUAL_QIDICLIENT_RESTARTED.format(service=service))

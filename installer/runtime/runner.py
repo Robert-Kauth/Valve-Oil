@@ -368,6 +368,7 @@ def run_install(
             cli_options=system_options,
             environ=env,
             block_qidi_updates=block_qidi_updates,
+            printer=printer,
             run=run,
         )
         reporter.line(boot_logo.dry_run_line())
@@ -740,6 +741,7 @@ def _execute_install(
             environ=environ,
             auto_update_child=environ.get(LOCK_HELD_ENV) == "1",
             block_qidi_updates=block_qidi_updates,
+            printer=manifest.printer_for_firmware(detected_firmware),
             run=run,
             urlopen=urlopen,
         )

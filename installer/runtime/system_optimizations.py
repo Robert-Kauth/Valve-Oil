@@ -64,6 +64,7 @@ from .interaction import confirm_yes, prompt_yes
 from .models import (
     InstalledState,
     Manifest,
+    PrinterSpec,
     RuntimePaths,
     SystemOptimizationCliOptions,
     SystemOptimizationsSpec,
@@ -654,6 +655,7 @@ def maybe_apply_system_optimizations(
     environ: dict[str, str],
     auto_update_child: bool,
     block_qidi_updates: bool | None,
+    printer: PrinterSpec | None = None,
     run=subprocess.run,
     urlopen=urllib.request.urlopen,
 ) -> InstalledState:
@@ -684,6 +686,7 @@ def maybe_apply_system_optimizations(
             source="auto_update_child" if auto_update_child else "yes_install" if input_stream is None else "interactive_install",
             package_version=manifest.package.version,
             manifest=manifest,
+            printer=printer or manifest.printer_for_firmware(state.runtime_firmware),
             block_qidi_updates=block_qidi_updates,
             run=run,
             urlopen=urlopen,
@@ -796,6 +799,9 @@ def maybe_reconcile_system_optimizations(
             source="auto_update_reconcile",
             package_version=manifest.package.version,
             manifest=manifest,
+            # The printer the install recorded, so a reconcile applies only what that printer lists even when its
+            # firmware can't be detected right now.
+            printer=manifest.printer_for_firmware(state.runtime_firmware),
             block_qidi_updates=block_qidi_updates,
             run=run,
             urlopen=urlopen,
@@ -822,14 +828,17 @@ def maybe_emit_system_dry_run(
     cli_options: SystemOptimizationCliOptions,
     environ: dict[str, str],
     block_qidi_updates: bool | None,
+    printer: PrinterSpec | None = None,
     run=subprocess.run,
 ) -> None:
+    """What an install would change on the host. `printer` is the installed printer, detected when not given."""
     if manifest.system_optimizations is None:
         return
     prior_ledger = prior_state.system_ledger if prior_state is not None else None
     policy = _noninteractive_policy(prior_ledger, cli_options)
     reporter.line("System optimizations dry-run:")
-    for operation_id in _selected_operation_ids(manifest.system_optimizations, policy):
+    printer = printer or _installed_printer(paths, manifest)
+    for operation_id in _printer_operation_ids(manifest.system_optimizations, policy, printer):
         if operation_id in FLUIDD_BUNDLE_OPERATIONS and _system_root_allowed(paths=paths, environ=environ):
             if _fluidd_build_served(manifest.system_optimizations, _system_root(environ)):
                 prior_preimages = (prior_ledger or {}).get("restore_preimages")
@@ -1886,12 +1895,15 @@ def apply_system_optimizations(
     block_qidi_updates: bool | None,
     package_version: str = "unknown",
     manifest: Manifest | None = None,
+    printer: PrinterSpec | None = None,
     run=subprocess.run,
     urlopen=urllib.request.urlopen,
 ) -> dict[str, Any]:
     """Apply the package's host changes. block_qidi_updates decides whether a reviewed touchscreen app is patched to
     refuse QIDI firmware packages and hide QIDI's online update, or keeps only the firmware-version notice fix. Valve
-    Oil's Klipper needs the manifest's printers and Klipper modules; without it the tree is left as it is."""
+    Oil's Klipper needs the manifest's printers and Klipper modules; without it the tree is left as it is. Only the
+    operations `printer` (the installed printer, detected from the manifest when not given) lists are applied; every
+    one where it has no list or none is identified."""
     root = _system_root(environ)
     sudo_password = None if _is_fake_root(root) else _sudo_password(
         reporter=reporter, input_stream=input_stream, environ=environ, run=run
@@ -1916,7 +1928,8 @@ def apply_system_optimizations(
     )
     # Units, files, and Klipper-side .pth files from releases before 26.11.22.3 go before their replacements start.
     retire_earlier_names(root=root, sudo_password=sudo_password, run=run, reporter=reporter, folders=False)
-    selected_ids = _selected_operation_ids(spec, policy)
+    printer = printer or _installed_printer(paths, manifest)
+    selected_ids = _printer_operation_ids(spec, policy, printer)
     if "qidiclient_static_gifs" in selected_ids:
         _validate_qidiclient_archive(paths.installer_root / spec.qidiclient_static_gifs.archive, spec.qidiclient_static_gifs.sha256)
     applied_any = False
@@ -2661,7 +2674,7 @@ def apply_system_optimizations(
             restore_preimages.setdefault(operation_id, preimage)
             _settle_host_journal(paths, rockchip_journal)
             applied_any = True
-        for operation_id in _policy_skipped_optional_service_operation_ids(spec, policy, selected_ids):
+        for operation_id in _policy_skipped_optional_service_operation_ids(spec, policy, selected_ids, printer):
             started_at = _now()
             preimage = _capture_operation_preimage(
                 operation_id,
@@ -4301,10 +4314,36 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
     return tuple(ids)
 
 
+def operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
+    """Every operation an install can apply, under any policy: what a printer's system_optimizations may list."""
+    return frozenset(_selected_operation_ids(spec, {"system_optimizations": "enabled", "ai_detection": "disable"}))
+
+
+def _printer_applies(printer: PrinterSpec | None, operation_id: str) -> bool:
+    """Whether an install applies the operation on the printer: one its system_optimizations lists, or any where it has
+    no list or the printer isn't identified."""
+    return printer is None or printer.system_optimizations is None or operation_id in printer.system_optimizations
+
+
+def _printer_operation_ids(
+    spec: SystemOptimizationsSpec, policy: dict[str, Any], printer: PrinterSpec | None
+) -> tuple[str, ...]:
+    """The operations the policy selects that the printer applies, in the policy's order."""
+    return tuple(
+        operation_id for operation_id in _selected_operation_ids(spec, policy) if _printer_applies(printer, operation_id)
+    )
+
+
+def _installed_printer(paths: RuntimePaths, manifest: Manifest | None) -> PrinterSpec | None:
+    found = detect_supported_firmware_best_effort(paths, manifest) if manifest is not None else None
+    return found[0] if found is not None else None
+
+
 def _policy_skipped_optional_service_operation_ids(
     spec: SystemOptimizationsSpec,
     policy: dict[str, Any],
     selected_ids: tuple[str, ...],
+    printer: PrinterSpec | None,
 ) -> tuple[str, ...]:
     if policy.get("ai_detection") == "disable":
         return ()
@@ -4312,7 +4351,7 @@ def _policy_skipped_optional_service_operation_ids(
     return tuple(
         operation_id
         for operation_id in (f"service_{item.service}" for item in spec.services.optional_disable)
-        if operation_id not in selected
+        if operation_id not in selected and _printer_applies(printer, operation_id)
     )
 
 

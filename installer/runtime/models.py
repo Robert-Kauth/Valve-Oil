@@ -238,6 +238,10 @@ class RestoreSet:
         return f"https://github.com/{self.mirror}/releases/download/{self.release}/{self.archive}"
 
 
+# QIDI's touchscreen app on the printers of its current platform (PrinterSpec.client_service).
+DEFAULT_CLIENT_SERVICE = "qidi-client.service"
+
+
 @dataclass(frozen=True)
 class PrinterSpec:
     id: str
@@ -265,6 +269,11 @@ class PrinterSpec:
     firmware_source: str = "manifest"
     # Whether Valve Oil reads, admits, and flashes the printer's boards; False leaves them as they are.
     managed_boards: bool = True
+    # The system optimization operations an install applies on this printer, in the install's own order whatever their
+    # order here: None for every one, () for none. What a system ledger records is restored whether listed or not.
+    system_optimizations: tuple[str, ...] | None = None
+    # The systemd unit of QIDI's touchscreen app.
+    client_service: str = DEFAULT_CLIENT_SERVICE
 
     @property
     def community_supported(self) -> bool:

@@ -39,7 +39,7 @@ from installer.runtime.klipper_print_stats_manager import OPERATION as KLIPPER_P
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
 from installer.runtime.errors import InstalledPackageValidationError
-from installer.runtime.manifest import load_manifest
+from installer.runtime.manifest import load_manifest, parse_manifest
 from installer.runtime.models import InstalledState, ManagedTreeState, SystemOptimizationCliOptions
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
@@ -66,12 +66,14 @@ from installer.tests.helpers import (
     add_merged_usr,
     build_env,
     copy_base_runtime,
+    dpkg_status,
     earlier_blocked_qidiclient,
     fake_host_run,
     fake_klipper_tree,
     fake_qidiclient,
     fake_system_root,
     moonraker_urlopen,
+    package_with_dpkg_printer,
     snapshot_tree,
     stock_printer_data,
     with_fluidd_build,
@@ -716,6 +718,101 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertNotIn(install_flow.AI_DETECTION, questions())
         run_install(paths, manifest, PlainReporter(io.StringIO()), urlopen=urlopen, environ=env, run=host_run)
         self.assertEqual(load_installed_state(state_path).system_ledger["policy"]["system_optimizations"], "enabled")
+
+    def test_a_printer_gets_only_the_system_optimizations_it_lists(self):
+        # QIDI's older platform (the Q2) lacks much of what these patch, so its entry lists the operations an install
+        # makes on it: the rest are neither planned nor applied, and the install keeps its own order whatever the
+        # list's, which restoration relies on. A printer without a list, as every real one is, gets every operation.
+        printer_root = copy_base_runtime(homing_patched=True)
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
+        listed = [webcam_id.OPERATION, restart_on_exit.KLIPPER_OPERATION, restart_on_exit.MOONRAKER_OPERATION]
+        in_install_order = [restart_on_exit.MOONRAKER_OPERATION, restart_on_exit.KLIPPER_OPERATION, webcam_id.OPERATION]
+        firmware_manifest = paths.firmware_manifest_path.read_bytes()
+
+        def on(printer):
+            """The printer the runtime is: the Max 4 by its firmware manifest, or the legacy printer by dpkg."""
+            paths.firmware_manifest_path.unlink(missing_ok=True)
+            paths.dpkg_status_path.unlink(missing_ok=True)
+            if printer == "max4":
+                paths.firmware_manifest_path.write_bytes(firmware_manifest)
+            else:
+                paths.dpkg_status_path.write_text(dpkg_status(("qidi-legacy-system", "1.1.1", "install ok installed")),
+                                                  encoding="utf-8")
+
+        def dry_run(manifest, **kwargs):
+            report = io.StringIO()
+            system_optimizations.maybe_emit_system_dry_run(
+                paths=paths, manifest=manifest, reporter=PlainReporter(report), prior_state=None,
+                cli_options=SystemOptimizationCliOptions(keep_ai_detection=True), environ=env, block_qidi_updates=True,
+                **kwargs,
+            )
+            return [line.split()[-1] for line in report.getvalue().splitlines() if line.startswith("  - would ")]
+
+        real = load_manifest(REPO_ROOT / "installer/package.yaml")
+        every = dry_run(real)
+        self.assertIn("dns", every)
+        self.assertIn("service_xl2tpd", every)
+        cases = {
+            ("max4", tuple(listed)): every,
+            ("legacy", None): every,
+            ("legacy", ()): [],
+            ("legacy", tuple(listed)): in_install_order,
+        }
+        for (printer, operations), expected in cases.items():
+            with self.subTest("dry run", printer=printer, operations=operations):
+                on(printer)
+                manifest = parse_manifest(package_with_dpkg_printer(
+                    system_optimizations=list(operations) if operations is not None else None))
+                self.assertEqual(dry_run(manifest), expected)
+        with self.subTest("dry run of the printer an install found"):
+            on("max4")
+            self.assertEqual(dry_run(manifest, printer=manifest.printers[-1]), in_install_order)
+            self.assertEqual(dry_run(manifest, printer=manifest.printers[0]), every)
+
+        # An install with the OS optimizations on changes only what the printer lists, in the install's order, and
+        # records no AI detection service it never touches.
+        on("legacy")
+        root = fake_system_root()
+        env[SYSTEM_ROOT_ENV] = str(root)
+        for operations, expected in (((), []), (tuple(listed), in_install_order)):
+            with self.subTest("install", operations=operations):
+                manifest = parse_manifest(package_with_dpkg_printer(system_optimizations=list(operations)))
+                before = snapshot_tree(root)
+                ledger = apply_system_optimizations(
+                    paths=paths, spec=manifest.system_optimizations,
+                    ledger={"policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}},
+                    reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env, source="yes_install",
+                    block_qidi_updates=True, manifest=manifest, run=fake_host_run(root), urlopen=moonraker_urlopen(),
+                )
+                self.assertEqual(list(ledger["outcomes"]), expected)
+                self.assertEqual(list(ledger["restore_preimages"]), expected)
+                if not operations:
+                    self.assertEqual(snapshot_tree(root), before)
+                for dropin in restart_on_exit.FILES.values():
+                    self.assertEqual((root / dropin.lstrip("/")).exists(), bool(operations))
+
+        # An automatic update's reconcile applies only what the printer the install recorded lists, even when its
+        # firmware can't be detected then; falling back to every operation would patch files the platform lacks.
+        with self.subTest("reconcile of the recorded printer, its firmware undetectable"):
+            manifest = parse_manifest(package_with_dpkg_printer(system_optimizations=list(listed)))
+            paths.dpkg_status_path.unlink(missing_ok=True)
+            self.assertIsNone(system_optimizations._installed_printer(paths, manifest))
+            root = fake_system_root()
+            env[SYSTEM_ROOT_ENV] = str(root)
+            state_path = paths.printer_data_root / manifest.state_file
+            write_installed_state(state_path, InstalledState(
+                schema_version=1, package_id=manifest.package.id, package_version=manifest.package.version,
+                runtime_firmware=manifest.printers[-1].firmware[0], backup_label="test",
+                installed_at="2026-12-17T00:00:00Z", managed_tree=ManagedTreeState(root="config/vo-macros", files=()),
+                patch_ledger=(), system_ledger={"policy": {"system_optimizations": "enabled",
+                                                           "ai_detection": "keep_enabled"}},
+            ))
+            system_optimizations.maybe_reconcile_system_optimizations(
+                paths=paths, manifest=manifest, reporter=PlainReporter(io.StringIO()), environ=env,
+                block_qidi_updates=True, run=fake_host_run(root), urlopen=moonraker_urlopen(),
+            )
+            self.assertEqual(list(load_installed_state(state_path).system_ledger["outcomes"]), in_install_order)
 
     def test_touchscreen_app_keeps_its_form_without_a_decision_and_is_released_when_replaced(self):
         printer_root = copy_base_runtime(homing_patched=True)

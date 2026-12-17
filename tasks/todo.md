@@ -140,7 +140,20 @@ Split into two checkpoints:
   - Fixed `scripts/check_installer_known_versions.py`: its README table parser read the reformatted `| --- | --- |` delimiter row as a printer, which would fail CI. It now passes, apart from the missing git tags in the sandbox.
   - Fields: `system_package`, `firmware_source: manifest | system_package`, `managed_boards` (default true); `target_firmware` and `restore_sets` both or neither. Detection takes `paths` (and `manifest`); without a manifest it reads only `firmware_manifest.json`.
   - Tests use `helpers.DPKG_PRINTER` / `package_with_dpkg_printer()`, which also adds a source-patch variant for its firmware (Phase 4 decides the Q2's `homing.py`).
-- [ ] **2b:** `client_service`; gating the `QIDI_Client/` steps; `system_optimizations` allow-list; `usb_install`.
+- [x] **2b**, narrowed after reading the code (2026-12-17):
+  - **Per-printer `system_optimizations` allow-list.** `PrinterSpec.system_optimizations` is a tuple of operation ids, or None for all, which keeps today's behavior. Every id is validated against the known operations, and the list filters `_selected_operation_ids` (dry run and transaction alike).
+    - This is also what gates every step that needs `QIDI_Client/` or QIDI's newer stock files: they're simply left off the Q2's list (Phase 7).
+    - No per-module `client_service` plumbing is needed for them.
+  - **`client_service`** (default `qidi-client.service`; the Q2 has `makerbase-client.service`). It's used only where a Q2 code path restarts the touchscreen app: `legacy_manual_install`.
+    - The installer's touchscreen takeover (`install_screen`) keeps `qidi-client`, so it does nothing on a Q2. The Valve Oil touchscreen UI assumes QIDI's Goodix 800×480 screen.
+    - The Box and firmware-update service lists are never reached on the Q2: the Box tools refuse it (2a), and there's no QIDI firmware delivery.
+  - **USB install** is derived, not a flag: a printer without restore sets isn't USB-installable. `usb_install` leaves such printers out of its "Supports …" list and refuses them clearly; the drive image already skips them (2a). `postinst` already ends with `unknown-printer` for a printer it doesn't map, so it's unchanged.
+  - Verified 2026-12-17: 51/52 modules pass (594 tests, 2 new and 3 extended). The only failure is still `firmware/test_firmware_update_flow.py`, which can't run in the sandbox. `check_identifiers` and `check_gcode_paths` pass, and `check_installer_known_versions` passes apart from the missing git tags.
+    - The known operation ids are `system_optimizations.operation_ids(spec)`: what `_selected_operation_ids` returns under the widest policy (OS optimizations on, AI detection off). `manifest.py` validates against it with a function-level import, because `system_optimizations` imports `auto_update`, which imports `manifest`.
+    - The list is applied in `_printer_operation_ids`, which the dry run and the transaction both use, and which keeps the install's order. The runner passes the printer it detected. The auto-update reconcile, and an install without a printer, use the printer the installed state records (`state.runtime_firmware`), so a Q2 whose firmware can't be detected at that moment still gets only its list. A test checks this, and fails without it. Only with no recorded or detected printer is nothing filtered.
+    - Restoration, uninstall, journal recovery, ledger validation and the Rockchip check read the ledger, not the selection, so an operation a ledger records is restored whether listed or not. The "skipped by policy" record of the AI detection service is left out for a printer that doesn't list it.
+    - `usb_install` refuses a printer without restore sets ("Install Valve Oil over SSH") before the update folder is restored, which 2a didn't do. Its "Supports …" range counts only printers with restore sets, so with the real `package.yaml` it's unchanged.
+    - Open for Phase 7: the AI detection question is still asked when QIDI's service runs, even if the printer's list leaves the service off.
 - [ ] Tests: existing tests unchanged, plus matrix tests for the synthetic printer (detection, the install plan without delivery or boards, the tools refusing).
 
 ### Phase 3: Q2 stock snapshot  *(S)*  ✅ done 2026-12-16

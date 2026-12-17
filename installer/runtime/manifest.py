@@ -9,6 +9,7 @@ import yaml
 
 from .backup import CONFIG_BACKUP_IGNORED_SYMLINKS
 from .models import (
+    DEFAULT_CLIENT_SERVICE,
     AddonSpec,
     AddonsSpec,
     BackupSpec,
@@ -288,6 +289,7 @@ def parse_manifest(raw: Any) -> Manifest:
         for key, _ in system_optimizations.klipper_tree.qidi_modules:
             if key not in listed:
                 raise ManifestValidationError(f"system_optimizations.klipper_tree.qidi_modules.{key} is not a listed firmware.")
+    _validate_printer_operations(printers, system_optimizations)
     return Manifest(
         schema_version=schema_version,
         package=package,
@@ -311,6 +313,8 @@ FIRMWARE_SOURCES = ("manifest", "system_package")
 _DEBIAN_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
 # A system package's firmware is named by its Debian version, not QIDI's dd.dd.dd.dd (q2-1.1.1).
 _SYSTEM_PACKAGE_VERSION = re.compile(r"^\d+(?:\.\d+)+$")
+# A plain systemd service name (PrinterSpec.client_service): no path, template, or leading option dash.
+_SERVICE_UNIT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.-]*\.service$")
 
 
 # Firmware keys identify the printer, so no key may belong to two printers. A printer whose SOC versions repeat
@@ -382,6 +386,11 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
         target_firmware = (
             _parse_target_firmware(item, printer_id, soc_file_prefix, firmware, key_prefix) if delivers else None
         )
+        operations = (_require_unique_str_list(item, "system_optimizations")
+                      if "system_optimizations" in item else None)
+        client_service = _require_str(item, "client_service") if "client_service" in item else DEFAULT_CLIENT_SERVICE
+        if not _SERVICE_UNIT.match(client_service):
+            raise ManifestValidationError(f"Printer {printer_id} client_service must be a systemd .service unit name.")
         printer = PrinterSpec(
             id=printer_id,
             display_name=_require_str(item, "display_name"),
@@ -399,6 +408,8 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             system_package=system_package,
             firmware_source=firmware_source,
             managed_boards=managed_boards,
+            system_optimizations=operations,
+            client_service=client_service,
         )
         if printer.soc_package in packages:
             raise ManifestValidationError(f"Printer {printer_id} system package is another printer's.")
@@ -410,6 +421,25 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
     if not printers:
         raise ManifestValidationError("Manifest must define at least one printer.")
     return tuple(printers)
+
+
+def _validate_printer_operations(printers: tuple[PrinterSpec, ...], spec: SystemOptimizationsSpec | None) -> None:
+    """A printer's system_optimizations lists only operations an install can apply."""
+    listing = [printer for printer in printers if printer.system_optimizations]
+    if not listing:
+        return
+    if spec is None:
+        raise ManifestValidationError(f"Printer {listing[0].id} lists system optimizations the package doesn't have.")
+    # system_optimizations, which knows the operations, imports modules that load the manifest, so it is imported only
+    # once this module is.
+    from .system_optimizations import operation_ids
+
+    known = operation_ids(spec)
+    for printer in listing:
+        unknown = next((operation for operation in printer.system_optimizations if operation not in known), None)
+        if unknown is not None:
+            raise ManifestValidationError(f"Printer {printer.id} system_optimizations names an unknown operation: "
+                                          f"{unknown}.")
 
 
 # QIDI packages come only from this project's mirrors of QIDI's releases.

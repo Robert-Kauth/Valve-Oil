@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 from dataclasses import replace
 from pathlib import Path
+from subprocess import CompletedProcess
 
 from installer.runtime.backup import requires_external_backup_manifest
 from installer.runtime.board_images import BOARD_MANIFESTS, managed_boards, pinned_board_image, validate_board_targets
@@ -30,6 +31,8 @@ from installer.runtime.firmware import (
     detect_firmware_version_best_effort,
     detect_supported_firmware,
 )
+from installer.runtime import restart_on_exit
+from installer.runtime.legacy_manual_install import maybe_reset_legacy_manual_install
 from installer.runtime.manifest import ManifestValidationError, load_manifest, parse_manifest
 from installer.runtime.models import (
     InstalledState,
@@ -200,9 +203,11 @@ class InstallerCompatibilityTests(unittest.TestCase):
         legacy = printers[-1]
         self.assertEqual((legacy.delivers_qidi_firmware, legacy.restore_sets, legacy.managed_boards, legacy.soc_package),
                          (False, (), False, "qidi-legacy-system"))
-        # Every real printer keeps what it had: its delivery, its boards, and the package named after its SOC files.
+        # Every real printer keeps what it had: its delivery, its boards, the package named after its SOC files, every
+        # system optimization, and QIDI's touchscreen app.
         self.assertTrue(all(printer.delivers_qidi_firmware and printer.managed_boards
                             and printer.firmware_source == "manifest" and not printer.system_package
+                            and printer.system_optimizations is None and printer.client_service == "qidi-client.service"
                             for printer in self.manifest.printers))
         self.assertEqual([printer.soc_package for printer in self.manifest.printers],
                          ["qd-max4-system", "qd-plus5-system", "s5-system"])
@@ -213,11 +218,19 @@ class InstallerCompatibilityTests(unittest.TestCase):
             "a system package without the dpkg source": {"firmware_source": "manifest", "firmware_key_prefix": None,
                                                          "firmware": ["09.09.09.09"]},
             "a longer dotted version": {"firmware": ["legacy-1.1.1", "legacy-1.2"]},
+            # Its own touchscreen app, and only some of the system optimizations, in any order, or none.
+            "no system optimizations": {"system_optimizations": []},
+            "a few system optimizations": {"system_optimizations": ["service_xl2tpd", restart_on_exit.KLIPPER_OPERATION,
+                                                                    "dns"],
+                                           "client_service": "makerbase-client.service"},
         }
         for case, change in accepted.items():
             with self.subTest(case=case):
                 printer = parse_manifest(package_with_dpkg_printer(**change)).printers[-1]
                 self.assertFalse(printer.delivers_qidi_firmware)
+                listed = change.get("system_optimizations")
+                self.assertEqual(printer.system_optimizations, None if listed is None else tuple(listed))
+                self.assertEqual(printer.client_service, change.get("client_service", "qidi-client.service"))
         rejected = {
             "boards managed without a target": {"managed_boards": True},
             "boards managed by default": {"managed_boards": None},
@@ -232,11 +245,23 @@ class InstallerCompatibilityTests(unittest.TestCase):
             "another printer's system package": {"system_package": "qd-max4-system"},
             "a package name that isn't Debian's": {"system_package": "QIDI system"},
             "an overlapping SOC prefix": {"soc_file_prefix": "QD_MAX4_SOC_LEGACY_"},
+            "an unknown system optimization": {"system_optimizations": ["webcam_id"]},
+            "a system optimization listed twice": {"system_optimizations": ["dns", "dns"]},
+            "a system optimizations entry that isn't a list": {"system_optimizations": "dns"},
+            "a touchscreen app that isn't a service unit": {"client_service": "makerbase-client"},
+            "a touchscreen app given as a path": {"client_service": "/etc/systemd/system/makerbase-client.service"},
+            "a touchscreen app that reads as an option": {"client_service": "--now.service"},
+            "a touchscreen app template": {"client_service": "makerbase-client@.service"},
         }
         for case, change in rejected.items():
             with self.subTest(case=case):
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest(package_with_dpkg_printer(**change))
+        # A package without system optimizations has none for a printer to list.
+        raw = package_with_dpkg_printer(system_optimizations=["dns"])
+        del raw["system_optimizations"]
+        with self.assertRaisesRegex(ManifestValidationError, "system optimizations the package doesn't have"):
+            parse_manifest(raw)
 
         # No board manifest may pin an image for it, and none is pinned for it to read or flash.
         manifest = parse_manifest(package_with_dpkg_printer())
@@ -309,6 +334,41 @@ class InstallerCompatibilityTests(unittest.TestCase):
         self.assertEqual(detect_firmware_version_best_effort(paths, manifest), "1.1.1")
         self.assertEqual(resolve_runtime_paths(bundle_root=REPO_ROOT, environ={}).dpkg_status_path,
                          Path("/var/lib/dpkg/status"))
+
+    def test_resetting_hand_copied_macros_restarts_the_printers_own_touchscreen_app(self) -> None:
+        # The reset puts back QIDI's config, which the touchscreen app reads, so the app restarted is the printer's own:
+        # QIDI's qidi-client on a Max 4, as before, and the one its platform runs on a printer like the Q2.
+        manifest = parse_manifest(package_with_dpkg_printer(client_service="makerbase-client.service"))
+        installer_root = Path(tempfile.mkdtemp(prefix="legacy-stock-"))
+        self.addCleanup(shutil.rmtree, installer_root)
+        cases = {"01.01.06.03": "qidi-client.service", "legacy-1.1.1": "makerbase-client.service"}
+        for firmware, service in cases.items():
+            with self.subTest(firmware=firmware):
+                # Each printer's stock snapshot; what it holds doesn't matter here.
+                shutil.copytree(REPO_ROOT / "installer/stock/qidi-max4-defaults/firmwares/01.01.06.03/config",
+                                installer_root / manifest.printer_for_firmware(firmware).stock_snapshot(firmware) / "config")
+                printer_root, paths = _runtime_paths()
+                paths = replace(paths, installer_root=installer_root)
+                printer_cfg = printer_root / "config/printer.cfg"
+                printer_cfg.write_text(printer_cfg.read_text(encoding="utf-8") + "[include vo-macros/*.cfg]\n",
+                                       encoding="utf-8")
+                commands = []
+
+                def run(command, **kwargs):
+                    commands.append(list(command))
+                    return CompletedProcess(command, 0, stdout="", stderr="")
+
+                output = io.StringIO()
+                with mock.patch("installer.runtime.legacy_manual_install.shutil.which", return_value="/usr/bin/found"):
+                    self.assertIsNotNone(maybe_reset_legacy_manual_install(
+                        paths=paths, manifest=manifest, reporter=PlainReporter(output), input_stream=io.StringIO("YES\n"),
+                        environ={}, detected_firmware=firmware, run=run))
+                self.assertNotIn("[include vo-macros/*.cfg]", printer_cfg.read_text(encoding="utf-8"))
+                restarts = [command[-3:] for command in commands if "restart" in command]
+                self.assertEqual(restarts, [["systemctl", "restart", service]])
+                self.assertIn(f"restore the bundled QIDI stock snapshot, restart {service}, and continue installation",
+                              output.getvalue())
+                self.assertIn(f"{service} restarted after stock config reset.", output.getvalue())
 
     def test_parser_rejects_malformed_duplicate_and_unsafe_envelope_entries(self) -> None:
         raw = {

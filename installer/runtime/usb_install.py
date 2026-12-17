@@ -122,6 +122,8 @@ class Session:
         self._footer = (f"Valve Oil {self.manifest.package.version} · USB installer · QIDI firmware "
                         f"{firmware}")
         self._where = printer.display_name
+        if not printer.restore_sets:
+            return self._ssh_only(printer, firmware)
         if any(marker.exists() for marker in self.no_restore_set_markers):
             return self._unsupported(emptied=True)
         if not self._update_folder_restored:
@@ -486,7 +488,9 @@ class Session:
         found = (detect_firmware_version_best_effort(self.paths, self.manifest)
                  or self._handoff_status().get("qidi_version") or "unknown")
         supported_now = emptied and self._firmware_supported()
-        supported = sorted({version for printer in self.manifest.printers for version in printer.firmware})
+        # Only the firmware the USB installer can put back if QIDI's Offline Update empties the update folder.
+        supported = sorted({version for printer in self.manifest.printers if printer.restore_sets
+                            for version in printer.firmware})
         rows = [("This printer", f"QIDI firmware {found}"),
                 (f"Valve Oil {self.manifest.package.version}",
                  f"Supports {supported[0]} to {supported[-1]}" if supported else "")]
@@ -503,6 +507,15 @@ class Session:
                     f"{found} for this printer from {FIRMWARE_DOWNLOAD_URL} and unzip it into /home/qidi/update.")
         self._ask_screen("unsupported", ("back_to_qidi",), title="QIDI's update files are missing"
                          if supported_now else "This QIDI firmware isn't supported yet", rows=rows, text=text)
+        return QUIT
+
+    def _ssh_only(self, printer, firmware: str) -> str:
+        """A printer the USB installer can't put QIDI's update folder back on, which QIDI's Offline Update empties, so
+        Valve Oil installs on it over SSH only."""
+        self._ask_screen("unsupported", ("back_to_qidi",), title="Install Valve Oil over SSH",
+                         rows=[("This printer", f"{printer.display_name}, QIDI firmware {printer.soc_version(firmware)}")],
+                         text=f"Nothing has been changed. The USB installer doesn't install on the {printer.display_name}: "
+                              "install over SSH instead, as github.com/thelegendtubaguy/valve-oil describes.")
         return QUIT
 
     def _handoff_status(self) -> dict[str, str]:
