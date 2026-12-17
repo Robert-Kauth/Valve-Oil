@@ -64,6 +64,7 @@ from .mainboard_firmware import run_mainboard_firmware
 DEFAULT_PRINTER_DATA_ROOT = Path(HOME) / "printer_data"
 USB_ORIGIN_ENV = "VO_USB_INSTALL"  # set by the USB installer for the runs it starts (usb_install.py)
 DEFAULT_FIRMWARE_MANIFEST = Path(HOME) / "update/firmware_manifest.json"
+DEFAULT_DPKG_STATUS = Path("/var/lib/dpkg/status")
 DEFAULT_MOONRAKER_URL = "http://127.0.0.1:7125/printer/objects/query?print_stats"
 FIRMWARE_MODES = {"box-firmware", "mainboard-firmware"}
 AUTO_UPDATE_SWITCH_MODES = {"enable-auto-updates", "disable-auto-updates", "auto-update-status"}
@@ -1072,6 +1073,7 @@ def resolve_runtime_paths(*, bundle_root: Path, environ: dict[str, str]) -> Runt
             if "VO_BOOT_ID_PATH" in environ
             else None
         ),
+        dpkg_status_path=Path(environ.get("VO_DPKG_STATUS", DEFAULT_DPKG_STATUS)),
     )
 
 

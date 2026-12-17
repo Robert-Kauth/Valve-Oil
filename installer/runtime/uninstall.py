@@ -110,7 +110,7 @@ def run_uninstall(
     )
 
     reporter.status(messages.CHECKING_FIRMWARE_VERSION)
-    current_firmware = detect_firmware_key_best_effort(paths.firmware_manifest_path, manifest)
+    current_firmware = detect_firmware_key_best_effort(paths, manifest)
     reporter.debug(
         event="uninstall.firmware.detected",
         firmware_version=current_firmware or "unknown-firmware",

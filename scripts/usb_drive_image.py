@@ -302,15 +302,17 @@ def build_image(manifest, *, bundle_archive: Path, image: Path, label: str, cach
     600 MB download; the restore sets are always QIDI's real files.
     """
     restore_sets = fetch_restore_sets(manifest, cache)
+    # The drive carries only printers Valve Oil brings QIDI firmware to: the hand-off restores their update folders.
+    printers = [printer for printer in manifest.printers if printer.delivers_qidi_firmware]
     targets = {printer.id: (None if stub_qidi else fetch_target_archive(printer.target_firmware, cache))
-               for printer in manifest.printers}
+               for printer in printers}
     bundle_sha256 = _file_sha256(bundle_archive)
     version = debian_version(label)
     deb_file = deb_name(version)
     deb = build_deb(version)
     partial = image.with_name(image.name + ".partial")
     with zipfile.ZipFile(partial, "w", allowZip64=True) as archive:
-        for printer in manifest.printers:
+        for printer in printers:
             zip_name = printer_zip_name(printer, label)
             sets = [(restore_set.name, restore_sets[(printer.id, restore_set.name)])
                     for restore_set in printer.restore_sets]
@@ -324,7 +326,7 @@ def build_image(manifest, *, bundle_archive: Path, image: Path, label: str, cach
         with bundle_archive.open("rb") as source, archive.open(info, "w", force_zip64=True) as destination:
             for chunk in iter(lambda: source.read(1 << 20), b""):
                 destination.write(chunk)
-        for printer in manifest.printers:
+        for printer in printers:
             target = printer.target_firmware
             name = f"{DRIVE_FOLDER}/{target.archive}"
             if targets[printer.id] is None:

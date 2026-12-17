@@ -143,7 +143,7 @@ def _progress_screen(paths, reporter, marker):
     if ui is None:
         return None
     screen = ProgressScreen(ui, reporter=reporter, firmware=detect_firmware_version_best_effort(
-        paths.firmware_manifest_path) if hasattr(paths, "firmware_manifest_path") else None, active=marker.exists)
+        paths) if hasattr(paths, "firmware_manifest_path") else None, active=marker.exists)
     screen.start()
     return screen
 

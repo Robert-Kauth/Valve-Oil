@@ -234,7 +234,8 @@ def _foreign(record: dict, manifest) -> tuple[str, bool] | None:
                 f"finish it: {release_command(release)}" if record.get("release") else
                 "it was written by another release of Valve Oil in a format this release doesn't know"), False
     printer = next((printer for printer in manifest.printers if printer.id == record.get("printer")), None)
-    if printer is not None and printer.target_firmware.version == record.get("target_firmware"):
+    if (printer is not None and printer.target_firmware is not None
+            and printer.target_firmware.version == record.get("target_firmware")):
         return None
     if not record.get("soc_attempted"):
         return f"Valve Oil {release} started for QIDI firmware {record.get('target_firmware')}", True
@@ -291,12 +292,15 @@ def firmware_update_plan(paths, *, manifest=None, admission=None, urlopen=urllib
     manifest = manifest or load_manifest(paths.installer_root / "package.yaml")
     pending = load_record(paths)
     try:
-        detected = detect_firmware(paths.firmware_manifest_path)
+        detected = detect_firmware(paths, manifest)
     except FirmwareDetectionError:
         return FirmwareUpdatePlan(None, None, None, False, pending=pending)
     printer = supported_printer(manifest, detected)
     if printer is None:
         return FirmwareUpdatePlan(None, detected.version, None, False, pending=pending)
+    if not printer.delivers_qidi_firmware:
+        # Valve Oil brings this printer no QIDI firmware: nothing is waiting.
+        return FirmwareUpdatePlan(printer, printer.firmware_key(detected.version), None, False, pending=pending)
     target = printer.target_firmware
     installed_key = printer.firmware_key(detected.version)
     needed = target.can_update_from(installed_key)
@@ -1147,7 +1151,7 @@ def _stranded_mainboard(ctx, detail: str, *, outcome: str | None = None) -> _Fai
 def _check(ctx: _Run) -> None:
     if ctx.changed():
         return
-    installed = detect_firmware_key_best_effort(ctx.paths.firmware_manifest_path, ctx.manifest)
+    installed = detect_firmware_key_best_effort(ctx.paths, ctx.manifest)
     if installed != ctx.record["from_firmware"] or not ctx.target.can_update_from(installed or ""):
         raise _NotStarted(f"the printer's firmware is now {installed}, not {ctx.record['from_firmware']}",
                           "run_failed")

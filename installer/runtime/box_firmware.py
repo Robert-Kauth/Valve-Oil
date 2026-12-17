@@ -20,7 +20,8 @@ from pathlib import Path
 
 from .auto_update import LOCK_HELD_ENV
 from .board_guard import critical_window, detached
-from .board_images import BOARD_MANIFESTS, runs_target_firmware
+from .board_images import (BOARD_MANIFESTS, board_manifest_path, installed_printer, runs_target_firmware,
+                           unmanaged_boards_message)
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_text, fsync_directory
 from .path_safety import ensure_runtime_path_has_no_symlink_components
@@ -325,7 +326,15 @@ def run_box_firmware(
     run = subprocess.run if run is None else run
     usb_state = protocol.usb_state if usb_state is None else usb_state
     env = {} if environ is None else environ
-    manifest = build_box_firmware.load_manifest(paths.bundle_root / MANIFEST)
+    try:
+        printer = installed_printer(paths)[1]
+    except (InstallerError, ValueError):
+        printer = None  # an unsupported firmware is refused below, as before
+    if printer is not None and not printer.managed_boards:
+        raise BoxFirmwareError(unmanaged_boards_message(printer))
+    # The Box manifest pinned for this printer; the first where the printer can't be identified.
+    manifest_name = (board_manifest_path(paths.bundle_root, printer, "box") if printer is not None else None) or MANIFEST
+    manifest = build_box_firmware.load_manifest(paths.bundle_root / manifest_name)
     configured = discover_boxes(paths, resolve_usb=resolve_usb)
     marker = paths.printer_data_root / BOX_RECOVERY_MARKER
 

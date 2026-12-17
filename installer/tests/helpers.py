@@ -151,7 +151,53 @@ def build_env(printer_data_root: Path, *, moonraker_url: str) -> dict[str, str]:
         "VO_FIRMWARE_MANIFEST": str(printer_data_root / "firmware_manifest.json"),
         "VO_MOONRAKER_URL": moonraker_url,
         "VO_KLIPPER_ROOT": str(printer_data_root / "klipper"),
+        # The printer's dpkg database, which a test writes only for a printer identified by its system package.
+        "VO_DPKG_STATUS": str(printer_data_root.parent / "dpkg-status"),
     }
+
+
+# A printer of QIDI's older platform, as the Q2 is: no firmware manifest, its QIDI firmware known only as an installed
+# Debian package, no QIDI firmware delivered, and boards left as they are. Synthetic, so the real package.yaml admits
+# no such printer until it is supported (tasks/todo.md, Phase 7).
+DPKG_PRINTER = {
+    "id": "legacy",
+    "display_name": "QIDI Legacy",
+    "support": "community",
+    "soc_file_prefix": "QD_LEGACY_SOC_",
+    "system_package": "qidi-legacy-system",
+    "firmware_source": "system_package",
+    "firmware_key_prefix": "legacy-",
+    "firmware": ["legacy-1.1.1"],
+    "managed_boards": False,
+    "stock_snapshots": "stock/qidi-legacy-defaults/firmwares",
+    "macros": "klipper/printers/legacy",
+}
+
+
+def package_with_dpkg_printer(**changes) -> dict:
+    """installer/package.yaml, parsed, with DPKG_PRINTER (updated with `changes`, None leaving a key out) after the
+    real printers. Each source patch, which every firmware needs a variant of, gets one for its firmware: the last
+    printer's."""
+    import yaml
+
+    raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
+    printer = {key: value for key, value in {**DPKG_PRINTER, **changes}.items() if value is not None}
+    raw["printers"].append(printer)
+    for patch in raw["install"].get("source_patches", ()):
+        last = patch["variants"][-1]
+        patch["variants"] += [{**last, "firmware": firmware} for firmware in printer.get("firmware", ())]
+    return raw
+
+
+def dpkg_status(*packages: tuple[str, str, str]) -> str:
+    """A dpkg status file holding each (package, version, status), between packages of the host's own."""
+    paragraphs = ["Package: libc6\nStatus: install ok installed\nPriority: optional\nVersion: 2.31-13\n"
+                  "Description: GNU C Library\n shared libraries\n"]
+    for package, version, status in packages:
+        paragraphs.append(f"Package: {package}\nStatus: {status}\nMaintainer: Makerbase\nArchitecture: arm64\n"
+                          f"Version: {version}\nDescription: QIDI system\n .\n Version: 9.9.9\n")
+    paragraphs.append("Package: zlib1g\nStatus: install ok installed\nVersion: 1:1.2.11\n")
+    return "\n".join(paragraphs)
 
 
 

@@ -14,7 +14,8 @@ from pathlib import Path
 
 from . import messages
 from .board_guard import critical_window, detached
-from .board_images import board_manifest_path, installed_printer, pinned_for_installed_printer, runs_target_firmware
+from .board_images import (board_manifest_path, installed_printer, pinned_for_installed_printer, runs_target_firmware,
+                           unmanaged_boards_message)
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text, fsync_directory
 from .naming import ISSUES_URL
@@ -147,7 +148,11 @@ def flash_thr_firmware(
 
     run = subprocess.run if run is None else run
     env = {} if environ is None else environ
-    pinned = pinned_for_installed_printer(paths, "thr") if pinned is None else pinned
+    if pinned is None:
+        _, printer, _ = installed_printer(paths)
+        if not printer.managed_boards:
+            raise ThrFirmwareError(unmanaged_boards_message(printer))
+        pinned = pinned_for_installed_printer(paths, "thr")
     # Valve Oil's THR firmware is validated under the Klipper of the firmware it is pinned for, so a printer on an
     # older QIDI firmware gets it only after the QIDI firmware update.
     if not runs_target_firmware(paths, "thr", pinned.firmware):

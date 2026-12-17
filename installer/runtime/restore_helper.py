@@ -283,7 +283,7 @@ def _validate_external_restore_firmware(
     state_firmware: str | None,
     manifest_firmware: str | None,
 ) -> str:
-    detected = detect_firmware(paths.firmware_manifest_path)
+    detected = detect_firmware(paths, manifest)
     current_firmware = firmware_key(manifest, detected)
     if supported_printer(manifest, detected) is None:
         raise RestoreHelperError(

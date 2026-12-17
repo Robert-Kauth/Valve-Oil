@@ -39,7 +39,9 @@ class PinnedImage:
 
 def board_manifest_path(bundle_root: Path, printer: PrinterSpec, board: str) -> str | None:
     """The bundle path of the manifest pinning `board`'s image for `printer`'s target firmware; None when the board
-    isn't managed on that printer."""
+    isn't managed on that printer, as on a printer with managed_boards false."""
+    if not printer.managed_boards or printer.target_firmware is None:
+        return None
     firmware = printer.target_firmware.version
     for path in BOARD_MANIFESTS[board]:
         if firmware in json.loads((bundle_root / path).read_text(encoding="utf-8")).get("targets", {}):
@@ -56,6 +58,8 @@ def load_board_manifest(bundle_root: Path, board: str, printer: PrinterSpec) -> 
     """The manifest pinning `board`'s image for `printer`; ValueError when the board isn't managed there."""
     path = board_manifest_path(bundle_root, printer, board)
     if path is None:
+        if not printer.managed_boards:
+            raise ValueError(f"Valve Oil doesn't manage the boards of the {printer.display_name}")
         raise ValueError(f"No {board} image is pinned for QIDI firmware {printer.target_firmware.version}")
     return json.loads((bundle_root / path).read_text(encoding="utf-8"))
 
@@ -64,9 +68,9 @@ def pinned_board_image(bundle_root: Path, printer: PrinterSpec, board: str) -> P
     """The image `board` must end on for `printer`'s target firmware; ValueError when the board isn't managed there."""
     from scripts.build_box_firmware import pinned_image
 
+    board_manifest = load_board_manifest(bundle_root, board, printer)
     firmware = printer.target_firmware.version
-    return PinnedImage(board=board, firmware=firmware,
-                       **pinned_image(load_board_manifest(bundle_root, board, printer), firmware))
+    return PinnedImage(board=board, firmware=firmware, **pinned_image(board_manifest, firmware))
 
 
 def installed_printer(paths) -> tuple[Manifest, PrinterSpec, str]:
@@ -75,8 +79,14 @@ def installed_printer(paths) -> tuple[Manifest, PrinterSpec, str]:
     from .manifest import load_manifest
 
     manifest = load_manifest(paths.installer_root / "package.yaml")
-    printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
+    printer, firmware = detect_supported_firmware(paths, manifest)
     return manifest, printer, firmware
+
+
+def unmanaged_boards_message(printer: PrinterSpec) -> str:
+    """What a board tool tells the operator before it refuses a printer whose boards Valve Oil doesn't manage."""
+    return (f"Valve Oil doesn't read or flash the boards of the {printer.display_name}; they keep QIDI's firmware. "
+            "Nothing was changed.")
 
 
 def pinned_for_installed_printer(paths, board: str) -> PinnedImage:
@@ -94,6 +104,8 @@ def deliverable_on(printer: PrinterSpec, board: str, installed_firmware: str, bu
     on any supported firmware, as it did before firmware delivery, unless it runs one of QIDI's predecessor images
     (`from_predecessor`): its version changes with the flash, which the installed Klipper may not support.
     """
+    if not printer.managed_boards or printer.target_firmware is None:
+        return False
     if installed_firmware == printer.target_firmware.version:
         return True
     return board == "box" and not from_predecessor
@@ -107,8 +119,7 @@ def runs_target_firmware(paths, board: str, target_firmware: str | None = None) 
     from .manifest import load_manifest
 
     try:
-        installed = detect_firmware_key_best_effort(paths.firmware_manifest_path,
-                                                    load_manifest(paths.installer_root / "package.yaml"))
+        installed = detect_firmware_key_best_effort(paths, load_manifest(paths.installer_root / "package.yaml"))
     except (InstallerError, ValueError):
         return False
     if target_firmware is None:
@@ -123,15 +134,24 @@ def validate_board_targets(manifest: Manifest, bundle_root: Path) -> None:
     """Each board manifest pins images only for printers' target firmware, each target firmware is pinned by at most
     one manifest per board, and the THR and USB Box are pinned for every printer. A pinned image is built from the
     board image the target package carries, with the mainboard build only where the package carries closed-loop
-    drivers."""
+    drivers. A printer with managed_boards false is pinned by none."""
     from scripts.build_box_firmware import board_spec, pinned_image
 
-    targets = {printer.target_firmware.version: printer for printer in manifest.printers}
+    targets = {printer.target_firmware.version: printer for printer in manifest.printers
+               if printer.managed_boards and printer.target_firmware is not None}
+    # Firmware keys of printers whose boards Valve Oil leaves alone.
+    unmanaged = {key: printer for printer in manifest.printers if not printer.managed_boards
+                 for key in printer.firmware}
     for board, paths in BOARD_MANIFESTS.items():
         pinned_by: dict[str, str] = {}
         for path in paths:
             board_manifest = json.loads((bundle_root / path).read_text(encoding="utf-8"))
             pinned = set(board_manifest.get("targets", {}))
+            unmanaged_pins = sorted(pinned & set(unmanaged))
+            if unmanaged_pins:
+                raise ManifestValidationError(f"{path} pins a {board} image for {unmanaged_pins[0]}, but Valve Oil "
+                                              f"doesn't manage the boards of the "
+                                              f"{unmanaged[unmanaged_pins[0]].display_name}.")
             if not pinned or not pinned <= set(targets):
                 raise ManifestValidationError(f"{path} must pin images only for target firmware: "
                                               f"{', '.join(sorted(targets))}.")

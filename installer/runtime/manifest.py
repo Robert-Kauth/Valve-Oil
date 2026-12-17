@@ -306,6 +306,11 @@ def parse_manifest(raw: Any) -> Manifest:
 
 # Releases may ship without being tested on community printers (PrinterSpec.support).
 PRINTER_SUPPORT_LEVELS = ("official", "community")
+# Where a printer's installed QIDI firmware is read (PrinterSpec.firmware_source).
+FIRMWARE_SOURCES = ("manifest", "system_package")
+_DEBIAN_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
+# A system package's firmware is named by its Debian version, not QIDI's dd.dd.dd.dd (q2-1.1.1).
+_SYSTEM_PACKAGE_VERSION = re.compile(r"^\d+(?:\.\d+)+$")
 
 
 # Firmware keys identify the printer, so no key may belong to two printers. A printer whose SOC versions repeat
@@ -316,6 +321,7 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
     ids: set[str] = set()
     prefixes: set[str] = set()
     firmwares: set[str] = set()
+    packages: set[str] = set()
     for item in _require_list_of_mapping(raw, "printers"):
         printer_id = _require_str(item, "id")
         soc_file_prefix = _require_str(item, "soc_file_prefix")
@@ -342,7 +348,40 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             raise ManifestValidationError(
                 f"Printer {printer_id} support must be one of {', '.join(PRINTER_SUPPORT_LEVELS)}."
             )
-        target_firmware = _parse_target_firmware(item, printer_id, soc_file_prefix, firmware, key_prefix)
+        system_package = _require_str(item, "system_package") if "system_package" in item else ""
+        if system_package and not _DEBIAN_PACKAGE.match(system_package):
+            raise ManifestValidationError(f"Printer {printer_id} system_package must be a Debian package name.")
+        firmware_source = _require_str(item, "firmware_source") if "firmware_source" in item else "manifest"
+        if firmware_source not in FIRMWARE_SOURCES:
+            raise ManifestValidationError(
+                f"Printer {printer_id} firmware_source must be one of {', '.join(FIRMWARE_SOURCES)}."
+            )
+        managed_boards = _require_bool(item, "managed_boards") if "managed_boards" in item else True
+        delivers = "target_firmware" in item
+        if delivers != ("restore_sets" in item):
+            raise ManifestValidationError(
+                f"Printer {printer_id} must give both target_firmware and restore_sets, or neither."
+            )
+        if not delivers and managed_boards:
+            raise ManifestValidationError(
+                f"Printer {printer_id} has no target_firmware, so it must set managed_boards: false."
+            )
+        if firmware_source == "system_package":
+            if not system_package or delivers:
+                raise ManifestValidationError(
+                    f"Printer {printer_id} with firmware_source system_package must give system_package and no "
+                    "target_firmware."
+                )
+            if any(not _SYSTEM_PACKAGE_VERSION.match(key[len(key_prefix):]) for key in firmware):
+                raise ManifestValidationError(
+                    f"Printer {printer_id} firmware must be its system package's dotted numeric versions."
+                )
+        else:
+            for key in firmware:
+                _firmware_order(key[len(key_prefix):])
+        target_firmware = (
+            _parse_target_firmware(item, printer_id, soc_file_prefix, firmware, key_prefix) if delivers else None
+        )
         printer = PrinterSpec(
             id=printer_id,
             display_name=_require_str(item, "display_name"),
@@ -355,9 +394,15 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             target_firmware=target_firmware,
             firmware_key_prefix=key_prefix,
             restore_sets=_parse_restore_sets(item, printer_id, soc_file_prefix, firmware, key_prefix,
-                                             target_firmware),
+                                             target_firmware) if target_firmware is not None else (),
             support=support,
+            system_package=system_package,
+            firmware_source=firmware_source,
+            managed_boards=managed_boards,
         )
+        if printer.soc_package in packages:
+            raise ManifestValidationError(f"Printer {printer_id} system package is another printer's.")
+        packages.add(printer.soc_package)
         ids.add(printer.id)
         prefixes.add(printer.soc_file_prefix)
         firmwares.update(printer.firmware)

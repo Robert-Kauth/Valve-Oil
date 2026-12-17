@@ -16,18 +16,19 @@ from unittest.mock import patch
 
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from installer.runtime import (board_firmware, box_firmware, host_reboot, mainboard_firmware, runner, sudo, update_check,
-                               valve_oil_status)
+from installer.runtime import (board_firmware, box_firmware, firmware_update, host_reboot, install_flow,
+                               mainboard_firmware, progress, runner, sudo, thr_firmware, update_check, valve_oil_status)
 from installer.runtime.board_images import BOARD_MANIFESTS as BOARD_MANIFEST_PATHS
 from installer.runtime.auto_update import LOCK_HELD_ENV
 from installer.runtime.board_images import managed_boards, pinned_board_image
+import yaml  # installer/runtime/vendor, on sys.path once installer.runtime is imported
 from installer.runtime.cli import main, parse_args, resolve_runtime_paths
 from installer.runtime.errors import InstallerError
 from installer.runtime.manifest import load_manifest
 from installer.runtime.runner import block_qidi_package_updates
 from installer.runtime.safety import BOX_RECOVERY_MARKER, MAINBOARD_RECOVERY_MARKER, ensure_no_recovery_sentinel
 from installer.tests.firmware import harness
-from installer.tests.helpers import REPO_ROOT, build_env, temp_path
+from installer.tests.helpers import REPO_ROOT, build_env, dpkg_status, package_with_dpkg_printer, temp_path
 from scripts import flash_box_firmware as protocol
 from scripts import thr_bootloaders
 from scripts.build_box_firmware import apply_patches
@@ -865,6 +866,79 @@ class BoardAdmissionTests(unittest.TestCase):
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
         self.assertEqual(calls, [("thr", None, smart5_thr["thr"]["patched_sha256"]), ("box", (1,), None)])
         self.assertEqual({status.state for status in delivery.admission.boards}, {board_firmware.CURRENT})
+
+    def dpkg_fixture(self):
+        """A printer of QIDI's older platform (helpers.DPKG_PRINTER): no firmware manifest, its QIDI firmware an
+        installed system package, under a bundle whose manifest lists it."""
+        paths, reporter = harness.printer_home(
+            "unmanaged-boards-", config={"printer.cfg": (REPO_ROOT / "config/printer.cfg").read_bytes()},
+            bundle={"installer/package.yaml": yaml.safe_dump(package_with_dpkg_printer())})
+        (paths.printer_data_root / "logs").mkdir()
+        paths.dpkg_status_path.write_text(dpkg_status(("qidi-legacy-system", "1.1.1", "install ok installed")))
+        return paths, Boards({}), reporter, load_manifest(paths.installer_root / "package.yaml")
+
+    def test_a_printer_whose_boards_are_not_managed_installs_without_a_board_or_qidi_firmware_step(self):
+        # The Q2 gets no QIDI firmware from Valve Oil, and no release has read its boards: reading one stops Klipper and
+        # talks to its bootloader, so nothing in an install may reach them, and nothing may plan QIDI's firmware.
+        paths, printer, reporter, manifest = self.dpkg_fixture()
+        board_printer, admission = board_firmware.board_preflight(paths=paths, reporter=reporter, manifest=manifest,
+                                                                  **self.seams(printer))
+        self.assertEqual((board_printer.id, admission.firmware, admission.target_firmware, admission.boards),
+                         ("legacy", "legacy-1.1.1", "", ()))
+        self.assertEqual((printer.snapshots, printer.service_changes, printer.tool_runs), ([], 0, 0))
+        # Nothing is known of QIDI's package updates from boards never read: the touchscreen app is left as it is.
+        self.assertIsNone(block_qidi_package_updates(admission))
+        plan = firmware_update.firmware_update_plan(paths, manifest=manifest, admission=admission,
+                                                    urlopen=printer.urlopen)
+        self.assertEqual((plan.printer.id, plan.installed, plan.target, plan.needed), ("legacy", "legacy-1.1.1", None, False))
+        started = firmware_update.start_firmware_update(paths=paths, reporter=reporter, manifest=manifest, kind="install",
+                                                        environ={}, admission=admission, urlopen=printer.urlopen,
+                                                        run=printer.run)
+        self.assertEqual(started.state, firmware_update.NOT_NEEDED)
+        overview = install_flow.plan_install(paths, manifest, environ={}, admission=admission, run=printer.run,
+                                             urlopen=printer.urlopen)
+        self.assertEqual((overview.printer_id, overview.firmware, overview.target_firmware, overview.firmware_update,
+                          overview.boards), ("legacy", "legacy-1.1.1", None, False, ()))
+        rows = dict(install_flow.summary_rows(overview, install_flow.Answers()))
+        self.assertNotIn("QIDI firmware", rows)
+        self.assertNotIn("Board firmware", rows)
+        steps = install_flow.install_steps(overview)
+        self.assertFalse([step for step in steps if step.startswith("QIDI firmware") or step == progress.BOARDS
+                          or step.startswith("Box ")])
+        calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
+        self.assertEqual((calls, delivery.results, delivery.admission.boards), ([], (), ()))
+        self.assertEqual((printer.snapshots, printer.service_changes, printer.tool_runs), ([], 0, 0))
+        # The update check reports Valve Oil releases only: no QIDI firmware and no board waits.
+        found = update_check.discover(paths, enrolled=True, latest_version=None, reconciliation_required=False,
+                                      release_changed=False, urlopen=printer.urlopen)
+        self.assertEqual((found.printer.id, found.plan, found.boards), ("legacy", None, ()))
+        update_check.publish(paths, found, urlopen=printer.urlopen)
+        status = valve_oil_status.load_status(paths)
+        self.assertEqual((status.printer.id, status.printer.firmware, status.printer.target_firmware, status.pending,
+                          status.boards), ("legacy", "legacy-1.1.1", None, (), ()))
+
+    def test_board_tools_refuse_a_printer_whose_boards_are_not_managed_before_touching_anything(self):
+        # box-firmware.sh loaded the Max 4's Box manifest on any printer, and the THR flow would have looked up a pin
+        # that doesn't exist; on a printer whose boards Valve Oil doesn't manage each tool says so and stops.
+        paths, printer, reporter, _ = self.dpkg_fixture()
+        before = sorted(paths.printer_data_root.rglob("*"))
+        seams = self.seams(printer)
+        tools = {
+            **{f"box-firmware {action}": (box_firmware.BoxFirmwareError, lambda action=action: box_firmware.run_box_firmware(
+                paths=paths, reporter=reporter, action=action, **seams)) for action in ("status", "install", "restore")},
+            **{f"mainboard-firmware {action}": (mainboard_firmware.MainboardFirmwareError,
+                                                lambda action=action: mainboard_firmware.run_mainboard_firmware(
+                                                    paths=paths, reporter=reporter, action=action, **seams))
+               for action in ("status", "install", "restore")},
+            "THR firmware": (thr_firmware.ThrFirmwareError, lambda: thr_firmware.flash_thr_firmware(
+                paths=paths, reporter=reporter, **harness.seams(printer))),
+        }
+        for tool, (error, call) in tools.items():
+            with self.subTest(tool=tool):
+                with self.assertRaisesRegex(error, "doesn't read or flash the boards of the QIDI Legacy"):
+                    call()
+        self.assertEqual((printer.service_changes, printer.tool_runs), (0, 0))
+        self.assertEqual(sorted(paths.printer_data_root.rglob("*")), before)
 
     def test_a_box_this_release_does_not_admit_does_not_stop_firmware_for_the_rest_of_the_printer(self):
         paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("admitted", "patched"),

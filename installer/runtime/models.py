@@ -20,6 +20,9 @@ class RuntimePaths:
     process_restart_marker_path: Path | None = None
     host_reboot_marker_override: Path | None = None
     boot_id_path_override: Path | None = None
+    # The dpkg database, which identifies a printer whose QIDI firmware has no firmware manifest
+    # (PrinterSpec.firmware_source "system_package").
+    dpkg_status_path: Path = Path("/var/lib/dpkg/status")
 
     @property
     def managed_klipper_root(self) -> Path:
@@ -243,7 +246,9 @@ class PrinterSpec:
     firmware: tuple[str, ...]
     stock_snapshots: str
     macros: str
-    target_firmware: TargetFirmwareSpec
+    # The QIDI firmware this release brings the printer to; None for a printer Valve Oil delivers no QIDI firmware to,
+    # which then has no restore sets either.
+    target_firmware: TargetFirmwareSpec | None
     # QIDI numbers each printer's firmware on its own, so two printers can ship the same SOC version. A printer
     # whose versions repeat another's names its firmware with this prefix wherever the installer matches or
     # records a firmware version.
@@ -253,10 +258,21 @@ class PrinterSpec:
     # "official" or "community": releases may ship without being tested on a community printer; the installer
     # says so and the README lists it apart (docs/community-printers.md).
     support: str = "official"
+    # QIDI's Debian package of the SOC software, where it isn't the name soc_package derives from soc_file_prefix.
+    system_package: str = ""
+    # Where the installed QIDI firmware is read: "manifest", QIDI's firmware_manifest.json; "system_package", the dpkg
+    # database's installed version of system_package, for a printer whose firmware has no firmware manifest.
+    firmware_source: str = "manifest"
+    # Whether Valve Oil reads, admits, and flashes the printer's boards; False leaves them as they are.
+    managed_boards: bool = True
 
     @property
     def community_supported(self) -> bool:
         return self.support == "community"
+
+    @property
+    def delivers_qidi_firmware(self) -> bool:
+        return self.target_firmware is not None
 
     def firmware_key(self, soc_version: str) -> str:
         return self.firmware_key_prefix + soc_version
@@ -269,8 +285,10 @@ class PrinterSpec:
 
     @property
     def soc_package(self) -> str:
-        """QIDI's Debian package of the SOC software, named after the SOC file prefix (QD_MAX4_SOC_ -> qd-max4-system,
-        S5_SOC_ -> s5-system)."""
+        """QIDI's Debian package of the SOC software: system_package where given, else named after the SOC file prefix
+        (QD_MAX4_SOC_ -> qd-max4-system, S5_SOC_ -> s5-system)."""
+        if self.system_package:
+            return self.system_package
         return self.soc_file_prefix.removesuffix("SOC_").rstrip("_").lower().replace("_", "-") + "-system"
 
 

@@ -24,6 +24,12 @@ from installer.runtime.compatibility import (
 )
 import yaml
 
+from installer.runtime.errors import FirmwareDetectionError, UnsupportedFirmwareError
+from installer.runtime.firmware import (
+    detect_firmware_key_best_effort,
+    detect_firmware_version_best_effort,
+    detect_supported_firmware,
+)
 from installer.runtime.manifest import ManifestValidationError, load_manifest, parse_manifest
 from installer.runtime.models import (
     InstalledState,
@@ -36,7 +42,15 @@ from installer.runtime.runner import run_install
 from installer.runtime.source_patches import SourcePatchError, validate_source_state
 from installer.runtime.state_file import load_installed_state, write_installed_state
 from installer.runtime.uninstall import run_uninstall
-from installer.tests.helpers import REPO_ROOT, build_env, copy_base_runtime, load_source, moonraker_urlopen
+from installer.tests.helpers import (
+    REPO_ROOT,
+    build_env,
+    copy_base_runtime,
+    dpkg_status,
+    load_source,
+    moonraker_urlopen,
+    package_with_dpkg_printer,
+)
 
 
 class InstallerCompatibilityTests(unittest.TestCase):
@@ -177,6 +191,124 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 path.write_text(json.dumps(data))
                 with self.assertRaises(ManifestValidationError):
                     validate_board_targets(self.manifest, bundle)
+
+    def test_a_printer_without_qidi_firmware_delivery_leaves_its_boards_alone(self) -> None:
+        # A printer of QIDI's older platform (the Q2) gets no QIDI firmware from Valve Oil and has no board images, so
+        # nothing may ever plan a firmware delivery or a board flash for it, and a half-declared one is refused.
+        printers = parse_manifest(package_with_dpkg_printer()).printers
+        self.assertEqual([printer.id for printer in printers[:-1]], [printer.id for printer in self.manifest.printers])
+        legacy = printers[-1]
+        self.assertEqual((legacy.delivers_qidi_firmware, legacy.restore_sets, legacy.managed_boards, legacy.soc_package),
+                         (False, (), False, "qidi-legacy-system"))
+        # Every real printer keeps what it had: its delivery, its boards, and the package named after its SOC files.
+        self.assertTrue(all(printer.delivers_qidi_firmware and printer.managed_boards
+                            and printer.firmware_source == "manifest" and not printer.system_package
+                            for printer in self.manifest.printers))
+        self.assertEqual([printer.soc_package for printer in self.manifest.printers],
+                         ["qd-max4-system", "qd-plus5-system", "s5-system"])
+        max4 = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))["printers"][0]
+        accepted = {
+            "a manifest printer without delivery": {"firmware_source": None, "system_package": None,
+                                                    "firmware_key_prefix": None, "firmware": ["09.09.09.09"]},
+            "a system package without the dpkg source": {"firmware_source": "manifest", "firmware_key_prefix": None,
+                                                         "firmware": ["09.09.09.09"]},
+            "a longer dotted version": {"firmware": ["legacy-1.1.1", "legacy-1.2"]},
+        }
+        for case, change in accepted.items():
+            with self.subTest(case=case):
+                printer = parse_manifest(package_with_dpkg_printer(**change)).printers[-1]
+                self.assertFalse(printer.delivers_qidi_firmware)
+        rejected = {
+            "boards managed without a target": {"managed_boards": True},
+            "boards managed by default": {"managed_boards": None},
+            "a target without restore sets": {"target_firmware": max4["target_firmware"]},
+            "restore sets without a target": {"restore_sets": max4["restore_sets"]},
+            "the dpkg source without a package": {"system_package": None},
+            "the dpkg source with a target": {"target_firmware": max4["target_firmware"],
+                                              "restore_sets": max4["restore_sets"]},
+            "an unknown firmware source": {"firmware_source": "dpkg"},
+            "a version that isn't numeric": {"firmware": ["legacy-1.1.1a"]},
+            "a manifest printer's version that isn't QIDI's": {"firmware_source": "manifest", "firmware": ["legacy-1.1.1"]},
+            "another printer's system package": {"system_package": "qd-max4-system"},
+            "a package name that isn't Debian's": {"system_package": "QIDI system"},
+            "an overlapping SOC prefix": {"soc_file_prefix": "QD_MAX4_SOC_LEGACY_"},
+        }
+        for case, change in rejected.items():
+            with self.subTest(case=case):
+                with self.assertRaises(ManifestValidationError):
+                    parse_manifest(package_with_dpkg_printer(**change))
+
+        # No board manifest may pin an image for it, and none is pinned for it to read or flash.
+        manifest = parse_manifest(package_with_dpkg_printer())
+        validate_board_targets(manifest, REPO_ROOT)
+        self.assertEqual(managed_boards(REPO_ROOT, legacy), ())
+        with self.assertRaises(ValueError):
+            pinned_board_image(REPO_ROOT, legacy, "thr")
+        for board in BOARD_MANIFESTS:
+            with self.subTest(board=board):
+                bundle = Path(tempfile.mkdtemp(prefix="board-targets-"))
+                self.addCleanup(shutil.rmtree, bundle)
+                shutil.copytree(REPO_ROOT / "firmware", bundle / "firmware")
+                path = bundle / BOARD_MANIFESTS[board][0]
+                data = json.loads(path.read_text())
+                data["targets"]["legacy-1.1.1"] = "stock"
+                path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ManifestValidationError, "doesn't manage the boards of the QIDI Legacy"):
+                    validate_board_targets(manifest, bundle)
+
+    def test_a_printer_without_a_firmware_manifest_is_identified_only_by_its_installed_system_package(self) -> None:
+        # The Q2's firmware has no firmware_manifest.json; dpkg's record of QIDI's system package is all there is. It
+        # must never stand in for a firmware manifest on a printer that has one, or for one that can't be read.
+        manifest = parse_manifest(package_with_dpkg_printer())
+        installed = ("qidi-legacy-system", "1.1.1", "install ok installed")
+        cases = {
+            "installed": ((installed,), None, ("legacy", "legacy-1.1.1")),
+            "half-installed": ((("qidi-legacy-system", "1.1.1", "install ok half-installed"),), None,
+                               FirmwareDetectionError),
+            "removed, its config kept": ((("qidi-legacy-system", "1.1.1", "deinstall ok config-files"),), None,
+                                         FirmwareDetectionError),
+            "absent": ((), None, FirmwareDetectionError),
+            "a version this release doesn't support": ((("qidi-legacy-system", "1.2.0", "install ok installed"),),
+                                                       None, UnsupportedFirmwareError),
+            # A Max 4's package in dpkg never identifies it: its firmware is read from the manifest only.
+            "a manifest printer's package": ((("qd-max4-system", "01.01.07.02", "install ok installed"),), None,
+                                             FirmwareDetectionError),
+            "a firmware manifest wins": ((installed,), {"SOC": {"file": "QD_MAX4_SOC_01.01.07.02_Release_NA",
+                                                                "version": "01.01.07.02"}}, ("max4", "01.01.07.02")),
+            "a malformed firmware manifest": ((installed,), "{not json", FirmwareDetectionError),
+            "a firmware manifest without a version": ((installed,), {"SOC": {}}, FirmwareDetectionError),
+        }
+        for case, (packages, firmware_manifest, expected) in cases.items():
+            with self.subTest(case=case):
+                printer_root, paths = _runtime_paths()
+                paths.firmware_manifest_path.unlink()
+                if firmware_manifest is not None:
+                    paths.firmware_manifest_path.write_text(
+                        firmware_manifest if isinstance(firmware_manifest, str) else json.dumps(firmware_manifest))
+                paths.dpkg_status_path.write_text(dpkg_status(*packages), encoding="utf-8")
+                if isinstance(expected, type):
+                    with self.assertRaises(expected):
+                        detect_supported_firmware(paths, manifest)
+                else:
+                    printer, firmware = detect_supported_firmware(paths, manifest)
+                    self.assertEqual((printer.id, firmware), expected)
+                    self.assertEqual(detect_firmware_key_best_effort(paths, manifest), expected[1])
+        # The real manifest has no printer identified that way, so a missing firmware manifest fails as it always did,
+        # without dpkg being read.
+        printer_root, paths = _runtime_paths()
+        paths.firmware_manifest_path.unlink()
+        paths.dpkg_status_path.mkdir()  # reading it would fail differently
+        with mock.patch("installer.runtime.firmware.installed_packages") as read:
+            with self.assertRaises(FirmwareDetectionError):
+                detect_supported_firmware(paths, self.manifest)
+        read.assert_not_called()
+        # A caller with no manifest at hand reads the firmware manifest only.
+        paths.dpkg_status_path.rmdir()
+        paths.dpkg_status_path.write_text(dpkg_status(installed), encoding="utf-8")
+        self.assertIsNone(detect_firmware_version_best_effort(paths))
+        self.assertEqual(detect_firmware_version_best_effort(paths, manifest), "1.1.1")
+        self.assertEqual(resolve_runtime_paths(bundle_root=REPO_ROOT, environ={}).dpkg_status_path,
+                         Path("/var/lib/dpkg/status"))
 
     def test_parser_rejects_malformed_duplicate_and_unsafe_envelope_entries(self) -> None:
         raw = {

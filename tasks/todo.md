@@ -117,14 +117,31 @@ Phase 1 result (2026-11-25):
 
 ### Phase 2: per-printer platform capabilities  *(L)*
 
-- [ ] `PrinterSpec` and `manifest.py`: add `identify.system_package`. `soc_file_prefix`, `target_firmware` and `restore_sets` are optional when `qidi_firmware_delivery: false`, and the version format can be non-QIDI (`1.1.1`). Validate all of that strictly.
-- [ ] `firmware.py`: when there's no manifest, look up `dpkg-query -W -f='${Version}' <system_package>` (the same approach as `usb/postinst:71-80`). Give `DetectedFirmware` `soc_file=None`, and fix its consumers (install_flow, runner, update_check, board_*, firmware_update, qidi_package, restore_helper, box_enablement, uninstall, `scripts/usb_drive_image.py`).
-- [ ] Turn QIDI firmware delivery off: `firmware_update_plan` returns early with "not delivered", and `block_qidi_package_updates` returns None. The hourly update check reports Valve Oil updates only.
-- [ ] Boards: `managed_boards: none` relaxes `validate_board_targets`. Guard the standalone tools: `thr_firmware.py:150,165` (currently raises) and `box_firmware.py:35,328` (would flash a Max 4 Box image onto a Q2 Box). `box-firmware.sh`, `mainboard-firmware.sh` and the THR flash refuse on the Q2.
-- [ ] Services: `client_service` replaces the hard-coded `qidi-client` in service_priority, `moonraker_allowed_services`, `install_screen`, boot_screen, `firmware_update.SERVICES` and `box_firmware.SERVICES`. Leave out steps that need `QIDI_Client/` (`qidiclient_static_gifs`, `cpu_tuning`'s `qidi-tuning`, the boot_path dosfstools `.deb`, the `fluidd_filament_config` link, `qidiclient_firmware_popup`).
-- [ ] `system_optimizations` gets a per-printer allow-list. Start with an empty list for the Q2, then add back the ones checked on it (apt_sources matches bullseye; wifi_wait and webcam_id add drop-ins to `makerbase-*` units that exist on the Q2).
-- [ ] `usb_install: false`: the USB drive image and `postinst` refuse the Q2 cleanly, and the docs say SSH only.
-- [ ] Tests: printer-matrix tests for each capability, and a test that an existing printer's plan is identical before and after.
+Design (2026-12-17), after reading the code. About 85 places assume a firmware manifest and a QIDI firmware target.
+
+- **No QIDI firmware delivery is a missing `target_firmware`, not a flag.** `PrinterSpec.target_firmware` and `restore_sets` become optional: one source of truth, `printer.delivers_qidi_firmware`. Each consumer handles `None` once, at its entry point: `firmware_update_plan` returns not-delivered, the update check reports Valve Oil updates only, the install summary has no "QIDI firmware … updated first" row, and qidi_package, usb_install and `scripts/usb_drive_image.py` skip the printer.
+- **Identification by the dpkg database.** A printer can declare `system_package: qidi-q2-system`, which overrides the derived `soc_package` (the Q2's SOC prefix `QD_Q2_SOC_` would derive `qd-q2-system`, which is wrong). Detection reads `firmware_manifest.json` first, as today.
+  - Only when that file doesn't exist does it read the dpkg status database (`RuntimePaths.dpkg_status_path`, default `/var/lib/dpkg/status`, `VO_DPKG_STATUS` in tests). It looks only for the packages of printers that declare `system_package` and have no manifest (`firmware_source: system_package`), and requires `Status: install ok installed`.
+  - Existing printers never fall back to dpkg, so a missing manifest on a Max 4 still fails detection, as today.
+  - Detection call sites pass `paths` and `manifest` instead of the manifest path, so there's one way to detect.
+- **Boards: explicit `managed_boards: false`.** Required when the printer has no `target_firmware`, and refused if any board manifest targets the printer. `validate_board_targets` skips the printer. `board_names` returns nothing, so no board is read, admitted or flashed.
+  - The standalone tools (`box-firmware.sh`, `mainboard-firmware.sh` and the THR flash/restore) refuse such a printer with a clear message before touching anything.
+  - This closes the bug where `box_firmware.py` would load the Max 4 Box manifest on any printer.
+- **Services: `client_service`** (default `qidi-client.service`; the Q2 has `makerbase-client.service`). It's used wherever the code stops, starts or checks QIDI's touchscreen app. Steps that need `~/QIDI_Client/` are gated off for a printer whose platform lacks it.
+- **`system_optimizations` per-printer allow-list:** omitted means all, as today. The Q2's list is filled in Phase 7 with only what's been checked on it.
+- **`usb_install: false`:** the drive image and `postinst` skip or refuse the printer.
+- Tests use a synthetic dpkg-identified printer in a test manifest. The real Q2 entry comes in Phase 7, once its macros and patches exist, so the installer doesn't admit a half-supported Q2 in between.
+
+Split into two checkpoints:
+
+- [x] **2a:** optional target and restore sets; dpkg identification; `managed_boards`; consumer guards; standalone tools refuse.
+  - Verified 2026-12-17: 51/52 modules pass (592 tests, 4 new). The only failure is `firmware/test_firmware_update_flow.py`: the sandbox blocks `/tmp` and AF_UNIX sockets, so it must be run outside the sandbox, and it covers the changed `firmware_update.py`.
+  - Existing tests are unchanged apart from import lines. `check_identifiers` and `check_gcode_paths` pass.
+  - Fixed `scripts/check_installer_known_versions.py`: its README table parser read the reformatted `| --- | --- |` delimiter row as a printer, which would fail CI. It now passes, apart from the missing git tags in the sandbox.
+  - Fields: `system_package`, `firmware_source: manifest | system_package`, `managed_boards` (default true); `target_firmware` and `restore_sets` both or neither. Detection takes `paths` (and `manifest`); without a manifest it reads only `firmware_manifest.json`.
+  - Tests use `helpers.DPKG_PRINTER` / `package_with_dpkg_printer()`, which also adds a source-patch variant for its firmware (Phase 4 decides the Q2's `homing.py`).
+- [ ] **2b:** `client_service`; gating the `QIDI_Client/` steps; `system_optimizations` allow-list; `usb_install`.
+- [ ] Tests: existing tests unchanged, plus matrix tests for the synthetic printer (detection, the install plan without delivery or boards, the tools refusing).
 
 ### Phase 3: Q2 stock snapshot  *(S)*  ✅ done 2026-12-16
 

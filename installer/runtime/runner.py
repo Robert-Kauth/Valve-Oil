@@ -143,6 +143,9 @@ def block_qidi_package_updates(admission) -> bool | None:
     if admission is None:
         return None
     boards = [status for status in admission.boards if status.kind != "box"]
+    if not boards:
+        # A printer whose boards Valve Oil doesn't manage gives nothing to go on.
+        return None
     if all(status.admitted or status.state in UNADMITTED_STATES for status in boards):
         return True
     return None
@@ -184,7 +187,7 @@ def run_install(
 
     progress.step(progress.CHECK, reporter)
     reporter.status(messages.CHECKING_FIRMWARE_VERSION)
-    printer, detected_firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
+    printer, detected_firmware = detect_supported_firmware(paths, manifest)
     reporter.debug(
         event="install.firmware.detected",
         printer=printer.id,

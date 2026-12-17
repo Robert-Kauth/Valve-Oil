@@ -761,7 +761,7 @@ def installed_release(paths: RuntimePaths, manifest=None) -> str | None:
 def _installation_requires_reconciliation(paths: RuntimePaths) -> bool:
     try:
         manifest = load_manifest(paths.installer_root / "package.yaml")
-        detected = detect_firmware(paths.firmware_manifest_path)
+        detected = detect_firmware(paths, manifest)
     except (ManifestValidationError, FirmwareDetectionError) as exc:
         raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED) from exc
 

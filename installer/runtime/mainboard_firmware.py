@@ -18,7 +18,8 @@ from pathlib import Path
 
 from .auto_update import LOCK_HELD_ENV
 from .board_guard import critical_window, detached
-from .board_images import BOARD_MANIFESTS, board_manifest_path, installed_printer, pinned_for_installed_printer, runs_target_firmware
+from .board_images import (BOARD_MANIFESTS, board_manifest_path, installed_printer, pinned_for_installed_printer,
+                           runs_target_firmware, unmanaged_boards_message)
 from .box_firmware import (SERVICES, _write_image, admitted_backup, pending_record, start_recorded_services,
                            support_message, tool_finding, usb_path_for_serial)
 from .errors import InstallerError
@@ -144,15 +145,17 @@ def run_mainboard_firmware(
     run = subprocess.run if run is None else run
     usb_state = protocol.usb_state if usb_state is None else usb_state
     env = {} if environ is None else environ
-    manifest = build_mcu_firmware.load_manifest(paths.bundle_root / MANIFEST)
-    marker = paths.printer_data_root / MAINBOARD_RECOVERY_MARKER
     try:
         printer = installed_printer(paths)[1] if pinned is None else None
     except (InstallerError, ValueError):
         printer = None  # an unsupported firmware is refused below, as before
+    if printer is not None and not printer.managed_boards:
+        raise MainboardFirmwareError(unmanaged_boards_message(printer))
     if printer is not None and board_manifest_path(paths.bundle_root, printer, "mcu") is None:
         raise MainboardFirmwareError(f"Valve Oil doesn't read or flash the {printer.display_name} mainboard; it keeps "
                                      "QIDI's firmware.")
+    manifest = build_mcu_firmware.load_manifest(paths.bundle_root / MANIFEST)
+    marker = paths.printer_data_root / MAINBOARD_RECOVERY_MARKER
 
     if action == "status":
         reporter.line("Mainboard: " + _describe(_version(paths, urlopen), manifest))

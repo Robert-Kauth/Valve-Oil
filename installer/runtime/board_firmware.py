@@ -285,6 +285,11 @@ def classify(kind: str, report: dict, *, board_manifest: dict, pinned, printer, 
     return (CURRENT if report.get("application_sha256") == pinned.sha256 else NEEDS_IMAGE), application
 
 
+def _target_version(printer) -> str:
+    """The QIDI firmware the release brings `printer` to, as an admission records it; empty without one."""
+    return printer.target_firmware.version if printer is not None and printer.target_firmware is not None else ""
+
+
 def read_boards(
     *, paths, reporter, manifest, printer, firmware, new_install, dry_run=False, environ=None, input_stream=None,
     run=None, urlopen=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic, resolve_usb=usb_path_for_serial,
@@ -301,6 +306,10 @@ def read_boards(
     """
     from .auto_update import LOCK_HELD_ENV
 
+    if not printer.managed_boards:
+        # Valve Oil leaves this printer's boards as they are: none is read, and none is admitted or refused.
+        return BoardAdmission(package_version=manifest.package.version, printer=printer.id, firmware=firmware,
+                              target_firmware=_target_version(printer), new_install=new_install, boards=())
     run = subprocess.run if run is None else run
     env = {} if environ is None else environ
     automatic = env.get(LOCK_HELD_ENV) == "1"
@@ -779,10 +788,10 @@ def _tool_context(paths):
         manifest = load_manifest(paths.installer_root / "package.yaml")
     except (OSError, ManifestValidationError):
         manifest = None
-    found = detect_supported_firmware_best_effort(paths.firmware_manifest_path, manifest) if manifest else None
+    found = detect_supported_firmware_best_effort(paths, manifest) if manifest else None
     if found is not None:
         return manifest, found[0], found[1]
-    return manifest, None, detect_firmware_version_best_effort(paths.firmware_manifest_path) or "unknown"
+    return manifest, None, detect_firmware_version_best_effort(paths, manifest) or "unknown"
 
 
 def _from_report(board: str, report_path: Path) -> BoardStatus:
@@ -856,7 +865,7 @@ def tool_finding(paths, board: str, report_path: Path, *, publish: bool) -> tupl
 def _linked(paths, statuses, *, manifest, printer, firmware, box_count, publish=True) -> dict[str, BoardStatus]:
     admission = with_issue_links(paths, BoardAdmission(
         package_version=manifest.package.version if manifest else "unknown", printer=getattr(printer, "id", ""),
-        firmware=firmware, target_firmware=printer.target_firmware.version if printer is not None else "",
+        firmware=firmware, target_firmware=_target_version(printer),
         new_install=False, boards=tuple(statuses)), printer=printer, box_count=box_count)
     for status in admission.boards if publish else ():
         _write_warning(paths, _log_report_name(status), _warning_payload(status, printer))
@@ -965,7 +974,7 @@ def deliver_board_firmware(
     env = {} if environ is None else environ
     seams = {"run": run, "urlopen": urlopen, "sleep": sleep, "clock": clock}
     # A firmware update calls this after installing QIDI's package, so the installed firmware is read again.
-    firmware = detect_firmware_key_best_effort(paths.firmware_manifest_path, manifest) or admission.firmware
+    firmware = detect_firmware_key_best_effort(paths, manifest) or admission.firmware
     results: list[BoardResult] = []
     statuses = {status.board: status for status in admission.boards}
     if dry_run:
@@ -1086,7 +1095,7 @@ def board_preflight(*, paths, reporter, manifest, dry_run=False, environ=None, i
     release doesn't admit. Returns (printer, admission)."""
     from .firmware import detect_supported_firmware
 
-    printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
+    printer, firmware = detect_supported_firmware(paths, manifest)
     new_install = not existing_installation(paths, manifest)
     admission = read_boards(paths=paths, reporter=reporter, manifest=manifest, printer=printer, firmware=firmware,
                             new_install=new_install, dry_run=dry_run, environ=environ, input_stream=input_stream,

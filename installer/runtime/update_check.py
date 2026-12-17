@@ -99,9 +99,9 @@ def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliatio
              **_seams) -> Findings:
     manifest = load_manifest(paths.installer_root / "package.yaml")
     try:
-        printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
+        printer, firmware = detect_supported_firmware(paths, manifest)
     except InstallerError:
-        printer, firmware = None, detect_firmware_version_best_effort(paths.firmware_manifest_path)
+        printer, firmware = None, detect_firmware_version_best_effort(paths, manifest)
     installed_version = installed_release(paths, manifest)
     bundle = manifest.package.version
     newer = newer_release(latest_version, installed_version or bundle)
@@ -122,11 +122,13 @@ def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliatio
         item = None
     plan = None
     boards, boxes, manifests, pinned = (), (), {}, {}
-    if printer is not None:
+    # A printer Valve Oil brings no QIDI firmware to, and whose boards it leaves alone, has only Valve Oil updates.
+    if printer is not None and printer.delivers_qidi_firmware:
         try:
             plan = firmware_update.firmware_update_plan(paths, manifest=manifest, urlopen=urlopen, disk_usage=disk_usage)
         except (OSError, InstallerError):
             plan = None
+    if printer is not None and printer.managed_boards:
         boards, boxes, manifests, pinned = _assess_boards(paths, manifest=manifest, printer=printer, firmware=firmware,
                                                           urlopen=urlopen, resolve_usb=resolve_usb)
     recovery = firmware_update.recovery_blocker(paths)
@@ -296,11 +298,16 @@ def status_boards(found: Findings) -> tuple[valve_oil_status.BoardStatus, ...]:
     return tuple(boards)
 
 
+def _target_version(printer) -> str | None:
+    """The QIDI firmware the release brings `printer` to; None without a printer or a target."""
+    return printer.target_firmware.version if printer is not None and printer.target_firmware is not None else None
+
+
 def _printer_info(found: Findings) -> valve_oil_status.PrinterInfo:
     printer = found.printer
     return valve_oil_status.PrinterInfo(
         id=getattr(printer, "id", None), name=getattr(printer, "display_name", None), firmware=found.firmware,
-        target_firmware=printer.target_firmware.version if printer is not None else None)
+        target_firmware=_target_version(printer))
 
 
 def publish(paths, found: Findings, *, urlopen=urllib.request.urlopen) -> None:
@@ -325,12 +332,12 @@ def publish_failed(paths, *, enrolled: bool, message: str) -> None:
     """A check that couldn't find out what is waiting keeps the last check's list."""
     try:
         manifest = load_manifest(paths.installer_root / "package.yaml")
-        printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
+        printer, firmware = detect_supported_firmware(paths, manifest)
         info = valve_oil_status.PrinterInfo(id=printer.id, name=printer.display_name, firmware=firmware,
-                                            target_firmware=printer.target_firmware.version)
+                                            target_firmware=_target_version(printer))
     except (InstallerError, ValueError):
         manifest, info = None, valve_oil_status.PrinterInfo(
-            firmware=detect_firmware_version_best_effort(paths.firmware_manifest_path))
+            firmware=detect_firmware_version_best_effort(paths))
     valve_oil_status.record_check(paths, enrolled=enrolled, printer=info,
                                   installed_release=installed_release(paths, manifest) if manifest else None,
                                   pending=(), failed=message)
@@ -358,6 +365,8 @@ def _refresh_closed_loop(paths, found: Findings, *, urlopen) -> None:
     from .closed_loop_firmware import reported_versions
 
     printer = found.printer
+    if printer.target_firmware is None:
+        return
     target = printer.target_firmware.board_version("closed_loop")
     entry = next((board for board in valve_oil_status.load_status(paths).boards if board.id == "closed_loop"), None)
     if not target or (entry is not None and entry.state == valve_oil_status.CURRENT):

@@ -115,7 +115,7 @@ class Session:
     def _check_printer(self) -> str | None:
         """None when the install can go ahead; otherwise how the session goes on."""
         try:
-            printer, firmware = detect_supported_firmware(self.paths.firmware_manifest_path, self.manifest)
+            printer, firmware = detect_supported_firmware(self.paths, self.manifest)
         except InstallerError:
             # QIDI's Offline Update emptied the update folder, and the drive has no files for an unsupported firmware.
             return self._unsupported(emptied=any(marker.exists() for marker in self.no_restore_set_markers))
@@ -483,7 +483,7 @@ class Session:
     def _unsupported(self, *, emptied: bool = False) -> str:
         from .firmware import detect_firmware_version_best_effort
 
-        found = (detect_firmware_version_best_effort(self.paths.firmware_manifest_path)
+        found = (detect_firmware_version_best_effort(self.paths, self.manifest)
                  or self._handoff_status().get("qidi_version") or "unknown")
         supported_now = emptied and self._firmware_supported()
         supported = sorted({version for printer in self.manifest.printers for version in printer.firmware})
@@ -517,7 +517,7 @@ class Session:
 
     def _firmware_supported(self) -> bool:
         try:
-            detect_supported_firmware(self.paths.firmware_manifest_path, self.manifest)
+            detect_supported_firmware(self.paths, self.manifest)
         except InstallerError:
             return False
         return True

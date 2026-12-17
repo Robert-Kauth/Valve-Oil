@@ -213,7 +213,7 @@ def _box_motion_printer(paths: RuntimePaths) -> str:
     """The detected printer's id; the Max 4 when it can't be read."""
     try:
         manifest = load_manifest(paths.installer_root / "package.yaml")
-        printer = supported_printer(manifest, detect_firmware(paths.firmware_manifest_path))
+        printer = supported_printer(manifest, detect_firmware(paths, manifest))
     except Exception:
         return "max4"
     return printer.id if printer is not None and printer.id in BOX_MOTION_DEFAULTS_BY_PRINTER else "max4"

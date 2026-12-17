@@ -74,7 +74,7 @@ class Overview:
     printer_id: str
     printer_name: str
     firmware: str  # the installed QIDI firmware
-    target_firmware: str  # the QIDI firmware this release brings the printer to
+    target_firmware: str | None  # the QIDI firmware this release brings the printer to; None when it brings none
     firmware_update: bool  # QIDI's firmware update runs first
     package_version: str
     installed_version: str | None  # the Valve Oil installed now, None for a new install
@@ -125,7 +125,7 @@ def plan_install(paths, manifest, *, environ, system_options: SystemOptimization
     from .system_optimizations import ai_detection_running
 
     system_options = system_options or SystemOptimizationCliOptions()
-    printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
+    printer, firmware = detect_supported_firmware(paths, manifest)
     target = printer.target_firmware
     installed_version = None
     state_path = paths.printer_data_root / manifest.state_file
@@ -151,8 +151,8 @@ def plan_install(paths, manifest, *, environ, system_options: SystemOptimization
         printer_id=printer.id,
         printer_name=printer.display_name,
         firmware=firmware,
-        target_firmware=target.version,
-        firmware_update=target.can_update_from(firmware),
+        target_firmware=target.version if target is not None else None,
+        firmware_update=target is not None and target.can_update_from(firmware),
         package_version=manifest.package.version,
         installed_version=installed_version,
         new_install=new_install,

@@ -1124,7 +1124,7 @@ def _publish_klipper_modules_report(paths: RuntimePaths, spec: SystemOptimizatio
     Klipper's log folder and point the operator to a prefilled issue to attach it to; otherwise remove an earlier
     report."""
     target = paths.printer_data_root / "logs" / klipper_tree.MODULES_REPORT
-    found = detect_supported_firmware_best_effort(paths.firmware_manifest_path, manifest)
+    found = detect_supported_firmware_best_effort(paths, manifest)
     pins = spec.klipper_tree.modules_for(found[1]) if found is not None else None
     if why != KLIPPER_MODULES_CHANGED or pins is None:
         with suppress(OSError, InstallerError):
@@ -1177,7 +1177,7 @@ def _klipper_tree_plan(paths: RuntimePaths, spec: SystemOptimizationsSpec, root:
     source = klipper_tree.TREE_SOURCE
     if not (source / "klippy" / "klippy.py").is_file():
         return "missing", None, "The package has no Valve Oil's Klipper; Klipper stays QIDI's."
-    found = detect_supported_firmware_best_effort(paths.firmware_manifest_path, manifest)
+    found = detect_supported_firmware_best_effort(paths, manifest)
     if found is None:
         return "unsupported", None, "Valve Oil's Klipper needs a QIDI firmware Valve Oil supports; Klipper stays QIDI's."
     printer, firmware = found
@@ -2234,7 +2234,7 @@ def apply_system_optimizations(
                 for leftover in (staging, previous):
                     _reject_parent_symlink_path(leftover, root=root)
                     klipper_tree.discard(leftover)
-                detected = detect_firmware(paths.firmware_manifest_path)
+                detected = detect_firmware(paths, manifest)
                 try:
                     klipper_tree.stage(tree, staging, qidi_klippy=_map_path(root, klipper_tree.QIDI_KLIPPY),
                                        soc={"version": detected.version, "file": detected.soc_file})

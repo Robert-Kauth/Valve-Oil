@@ -27,8 +27,11 @@ README_COMMUNITY = "### Community-supported printers"
 def _readme_table(text: str, start: str, end: str) -> dict[str, str]:
     """A README section's printer table, printer to firmware column; an empty dict for "None yet."."""
     section = text.split(start, 1)[1].split(end, 1)[0]
-    rows = [line for line in section.splitlines() if line.startswith("| ")][1:]  # without the header row
-    return {cells[0]: cells[1] for cells in ([cell.strip() for cell in row.strip("|").split("|")] for row in rows)}
+    rows = [[cell.strip() for cell in line.strip().strip("|").split("|")]
+            for line in section.splitlines() if line.startswith("|")]
+    # Without the header row and the delimiter row, however the delimiter is spaced (|---| or | --- |).
+    rows = [cells for cells in rows[1:] if not all(re.fullmatch(r":?-+:?", cell) for cell in cells)]
+    return {cells[0]: cells[1] for cells in rows}
 
 
 def check_readme_printers(manifest, readme: str) -> None:
@@ -108,6 +111,8 @@ def main() -> int:
     for printer in manifest.printers:
         # A firmware update sends the closed-loop driver image only when its size and SHA-256 are pinned.
         target = printer.target_firmware
+        if target is None:
+            continue  # Valve Oil brings this printer no QIDI firmware
         if (target.board_version("closed_loop") is None) != (target.closed_loop_image is None):
             raise SystemExit(f"{printer.id}: target firmware {target.version} closed_loop_image doesn't match its "
                              "closed-loop drivers")

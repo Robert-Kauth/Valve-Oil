@@ -388,18 +388,20 @@ def check_usb_image(image: Path, bundle_archive: Path, *, stub_qidi: bool) -> No
     from scripts import usb_drive_image as usb
 
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+    # The drive carries only the printers Valve Oil brings QIDI firmware to (usb_drive_image.build_image).
+    printers = [printer for printer in manifest.printers if printer.delivers_qidi_firmware]
     bundle = bundle_archive.read_bytes()
     bundle_sha256 = hashlib.sha256(bundle).hexdigest()
     with zipfile.ZipFile(image) as drive:
         names = drive.namelist()
         zips = sorted(name for name in names if name.startswith(f"{usb.QD_UPDATE}/"))
         expected = {usb.BUNDLE_ON_DRIVE, *zips,
-                    *(f"{usb.DRIVE_FOLDER}/{printer.target_firmware.archive}" for printer in manifest.printers)}
-        if len(names) != len(set(names)) or set(names) != expected or len(zips) != len(manifest.printers):
+                    *(f"{usb.DRIVE_FOLDER}/{printer.target_firmware.archive}" for printer in printers)}
+        if len(names) != len(set(names)) or set(names) != expected or len(zips) != len(printers):
             raise SystemExit(f"USB image layout is unexpected: {names}")
         if drive.read(usb.BUNDLE_ON_DRIVE) != bundle:
             raise SystemExit("USB image does not carry the bundle archive")
-        for printer in manifest.printers:
+        for printer in printers:
             # QIDI's app lists the zips under QD_Update/ that start with the printer's prefix: exactly one.
             own = [name for name in zips if Path(name).name.startswith(usb.zip_prefix(printer))]
             if len(own) != 1 or not re.fullmatch(rf"{re.escape(usb.zip_prefix(printer))}ValveOil_[^/]+\.zip",
@@ -416,7 +418,7 @@ def check_usb_image(image: Path, bundle_archive: Path, *, stub_qidi: bool) -> No
 
         workspace = Path(tempfile.mkdtemp(prefix="usb-image-smoke-"))
         try:
-            for index, printer in enumerate(manifest.printers):
+            for index, printer in enumerate(printers):
                 own = next(name for name in zips if Path(name).name.startswith(usb.zip_prefix(printer)))
                 fake = FakePrinter(workspace / printer.id, printer_id=printer.id, system_package=printer.soc_package,
                                    qidi_version=printer.target_firmware.soc_version)
