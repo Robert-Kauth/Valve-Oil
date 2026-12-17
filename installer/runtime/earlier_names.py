@@ -24,6 +24,7 @@ from .errors import InstallerError
 from .fs_atomic import atomic_write_text, fsync_directory
 from .models import RuntimePaths
 from .naming import BUNDLE_ROOT_NAME, LEGACY_BUNDLE_ROOT_NAME, has_marker
+from .printer_home import HOME
 from .sudo import run_sudo
 
 RunFn = Callable[..., subprocess.CompletedProcess]
@@ -147,9 +148,9 @@ HOST_PATH_REWRITES: tuple[tuple[str, str], ...] = (
     ("/usr/local/lib/tltg-", "/usr/local/lib/vo-"),
     ("site-packages/tltg-", "site-packages/vo-"),
     ("site-packages/tltg_", "site-packages/vo_"),
-    ("/home/qidi/tltg-fluidd", "/home/qidi/vo-fluidd"),
-    ("/home/qidi/tltg-valve-oil-ui", "/home/qidi/vo-valve-oil-ui"),
-    ("/home/qidi/tltg-moonraker-speedups", "/home/qidi/vo-moonraker-speedups"),
+    (f"{HOME}/tltg-fluidd", f"{HOME}/vo-fluidd"),
+    (f"{HOME}/tltg-valve-oil-ui", f"{HOME}/vo-valve-oil-ui"),
+    (f"{HOME}/tltg-moonraker-speedups", f"{HOME}/vo-moonraker-speedups"),
     (".tltg-previous", ".vo-previous"),
     (".tltg-staging", ".vo-staging"),
     (".tltg-removing", ".vo-removing"),
@@ -349,17 +350,17 @@ EARLIER_FILES: tuple[str, ...] = (
     "/etc/systemd/system/klipper.service.d/tltg-restart-on-exit.conf",
     "/etc/systemd/system/makerbase-webcam.service.d/tltg-wait-for-camera.conf",
     "/etc/systemd/system/makerbase-wlan0.service.d/tltg-wait-for-wlan0.conf",
-    "/home/qidi/moonraker-env/lib/python3.9/site-packages/tltg-moonraker-speedups.pth",
-    "/home/qidi/moonraker-env/lib/python3.9/site-packages/tltg-moonraker-fixes.pth",
-    "/home/qidi/moonraker-env/lib/python3.9/site-packages/tltg_moonraker_fixes.py",
-    "/home/qidi/klippy-env/lib/python3.9/site-packages/tltg-klipper-speedups.pth",
+    f"{HOME}/moonraker-env/lib/python3.9/site-packages/tltg-moonraker-speedups.pth",
+    f"{HOME}/moonraker-env/lib/python3.9/site-packages/tltg-moonraker-fixes.pth",
+    f"{HOME}/moonraker-env/lib/python3.9/site-packages/tltg_moonraker_fixes.py",
+    f"{HOME}/klippy-env/lib/python3.9/site-packages/tltg-klipper-speedups.pth",
 )
 EARLIER_UNIT_MARKER_PREFIX = "# tltg-optimized:"
 # Package folders under earlier names, with the marker file each holds: removed once their replacements are served.
 EARLIER_FOLDERS: tuple[tuple[str, str], ...] = (
-    ("/home/qidi/tltg-fluidd", ".tltg-optimized-fluidd"),
-    ("/home/qidi/tltg-valve-oil-ui", ".tltg-optimized-valve-oil-ui"),
-    ("/home/qidi/tltg-moonraker-speedups", ".tltg-moonraker-speedups"),
+    (f"{HOME}/tltg-fluidd", ".tltg-optimized-fluidd"),
+    (f"{HOME}/tltg-valve-oil-ui", ".tltg-optimized-valve-oil-ui"),
+    (f"{HOME}/tltg-moonraker-speedups", ".tltg-moonraker-speedups"),
     ("/usr/local/lib/tltg-zram-swap", ".tltg-zram-swap"),
 )
 FOLDER_SUFFIXES = ("", ".tltg-staging", ".tltg-previous", ".tltg-removing")

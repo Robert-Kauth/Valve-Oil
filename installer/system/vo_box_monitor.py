@@ -25,7 +25,10 @@ import urllib.request
 
 APP_BUILDS = None
 
-PRINTER_DATA = "/home/qidi/printer_data"
+# The printer user's home, found as installer/runtime/printer_home.py finds it.
+HOME = os.environ.get("VO_PRINTER_HOME") or next(
+    (home for home in ("/home/qidi", "/home/mks") if os.path.isdir(f"{home}/printer_data")), "/home/qidi")
+PRINTER_DATA = f"{HOME}/printer_data"
 APP = "/home/qidi/QIDI_Client/bin/qidiclient"
 SERIAL_BY_ID = "/dev/serial/by-id"
 MOONRAKER = "http://127.0.0.1:7125"

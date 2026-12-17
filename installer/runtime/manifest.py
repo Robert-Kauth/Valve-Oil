@@ -55,6 +55,7 @@ from .models import (
     TargetFirmwareSpec,
     ImagePin,
 )
+from .printer_home import HOME
 
 
 class ManifestValidationError(ValueError):
@@ -799,16 +800,16 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
             restart_service=_require_str(gifs_raw, "restart_service"),
         ),
         moonraker_metadata_3mf=SystemMoonrakerMetadata3mfSpec(
-            file=_validate_absolute_path(_require_str(moonraker_metadata_raw, "file")),
+            file=_printer_home_path(moonraker_metadata_raw, "file"),
             restart_service=_require_str(moonraker_metadata_raw, "restart_service"),
         ),
         moonraker_file_manager=SystemMoonrakerMetadata3mfSpec(
-            file=_validate_absolute_path(_require_str(moonraker_file_manager_raw, "file")),
+            file=_printer_home_path(moonraker_file_manager_raw, "file"),
             restart_service=_require_str(moonraker_file_manager_raw, "restart_service"),
         ),
         fluidd_box_filament_ids=SystemFluiddBundleSpec(
-            file=_validate_absolute_path(_require_str(fluidd_box_raw, "file")),
-            service_worker=_validate_absolute_path(_require_str(fluidd_box_raw, "service_worker")),
+            file=_printer_home_path(fluidd_box_raw, "file"),
+            service_worker=_printer_home_path(fluidd_box_raw, "service_worker"),
         ),
         fluidd_build=SystemFluiddBuildSpec(
             version=_require_str(fluidd_build_raw, "version"),
@@ -1049,6 +1050,11 @@ def _validate_managed_tree_mode(mode: str) -> str:
     if mode != "mirror":
         raise ManifestValidationError(f"Unsupported managed tree mode: {mode}")
     return mode
+
+
+def _printer_home_path(mapping: dict[str, Any], key: str) -> str:
+    """An absolute path in which `{home}` stands for the printer user's home (printer_home.HOME)."""
+    return _validate_absolute_path(_require_str(mapping, key).replace("{home}", HOME))
 
 
 def _validate_absolute_path(path: str) -> str:

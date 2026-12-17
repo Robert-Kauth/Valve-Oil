@@ -19,7 +19,7 @@ If you want to help support content like this, consider subscribing on YouTube, 
 ## Supported printers
 
 | Printer | QIDI firmware |
-|---|---|
+| --- | --- |
 | QIDI Max 4 | `01.01.06.03`, `01.01.06.04`, `01.01.06.05`, `01.01.07.01`, `01.01.07.02` |
 | QIDI Plus 5 | `01.01.02.01`, `01.01.02.02` |
 | QIDI Smart 5 | `01.01.02.01` |
@@ -30,14 +30,15 @@ These printers are supported by their owners and releases may ship without being
 
 None yet.
 
-
 ## Install
 
 1. SSH into your printer `qidi@<your printer's ip>`.
 2. Run this on your printer:
+
    ```bash
    /bin/bash -c "$(curl -fsSL https://github.com/thelegendtubaguy/valve-oil/releases/latest/download/install-latest.sh)"
    ```
+
 3. Answer the questions. The installer asks them all, shows a summary, and changes nothing until you confirm it; then it runs by itself.
 4. In OrcaSlicer 2.4.0 or later, subscribe to the [OrcaCloud bundle](https://cloud.orcaslicer.com/b/49f26b9c2101). For QIDI Studio or older Orca, [copy the start G-code by hand](docs/install.md#slicer-start-g-code).
 5. Slice using your printer's Valve Oil profile, such as `Qidi X-Max 4 0.4 nozzle - Valve Oil`. Optionally, make a copy and customize it.
@@ -51,12 +52,14 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 ## What you get
 
 ### Updates
+
 - Valve Oil delivers QIDI's firmware updates, once a release supports them, with its own board firmware in the same run.
 - An hourly check shows what's waiting in Fluidd's Settings and Valve Oil UI, and with automatic updates on, installs it while the printer is idle.
 
 [QIDI firmware updates and automatic updates →](docs/install.md#updating)
 
 ### Faster prints
+
 - Shorter print starts and filament changes: quicker homing and probing, and less fixed waiting around cuts, wipes, and saves.
 - Box filament stays loaded between prints, so the next print skips the unload and reload.
 - Options to reuse a saved bed mesh, warm up the bed, chamber, and nozzle in turn, and start once the chamber reaches a minimum temperature.
@@ -64,6 +67,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 [Print start and end →](docs/print-start.md)
 
 ### QIDI Box
+
 - Faster, tunable loading and unloading.
 - Cut, unload, and eject filament without heating the nozzle.
 - Box heater control from Fluidd, and Box processor temperatures.
@@ -73,32 +77,38 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 [QIDI Box →](docs/qidi-box.md)
 
 ### Spoolman
+
 - Each QIDI Box slot can have its own Spoolman spool, and filament use is charged to the loaded slot's spool.
 
 [Spoolman →](docs/spoolman.md)
 
 ### Current Fluidd
+
 - [This project's build of current Fluidd](https://github.com/thelegendtubaguy/fluidd), replacing the old Fluidd QIDI ships (1.30.5 on the Max 4), which QIDI no longer updates. Your settings carry over.
 - A redesigned QIDI Box card, a live view of the touchscreen, and a restart button for a frozen touchscreen.
 
 [Installing and undoing it →](docs/fluidd.md)
 
 ### Add-ons
+
 - Install optional programs from Fluidd's Settings with one click, such as OctoEverywhere or Obico for remote access, or Tailscale or ZeroTier to reach the printer over your own private network, without the system changes their own installers make.
 
 [Add-ons →](docs/addons.md)
 
 ### Valve Oil UI
+
 - This project's own web interface at `http://<your printer's ip>/valve-oil/`, alongside Fluidd, in Valve Oil's look, with everything Fluidd does on these printers plus Valve Oil's updates, in English, Spanish, or Russian.
 
 [Valve Oil UI →](docs/valve-oil-ui.md)
 
 ### Newer Klipper
+
 - Optional: upstream Klipper v0.14 with QIDI's changes, installed beside QIDI's Klipper and off until you choose it, with a switch back at any time.
 
 [Valve Oil's Klipper →](docs/klipper.md)
 
 ### Fixes for QIDI bugs
+
 - The real error instead of a bare `MCU shutdown`.
 - Fewer Boxes dropping with `Lost communication with MCU 'mcu_boxN'`.
 - Multi-plate 3MF files print the right plate from Fluidd, reprints, and the job queue.
@@ -108,6 +118,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 [All fixes →](docs/fixes.md)
 
 ### Tools
+
 - A guided nozzle load-cell check, probe accuracy, and bed screw helpers.
 - A switch to stop the external spool's runout sensor from pausing prints.
 - On the Max 4, an optional monitor that pauses the print when an X or Y motor slips, or corrects the position and keeps printing.

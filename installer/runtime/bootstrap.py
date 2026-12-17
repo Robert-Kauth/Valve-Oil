@@ -7,7 +7,10 @@ import sys
 from pathlib import Path
 
 PRINTER_DATA_ROOT_ENV = "VO_PRINTER_DATA_ROOT"
-DEFAULT_PRINTER_DATA_ROOT = "/home/qidi/printer_data"
+# The printer user's home, found as installer/runtime/printer_home.py finds it.
+HOME = os.environ.get("VO_PRINTER_HOME") or next(
+    (home for home in ("/home/qidi", "/home/mks") if os.path.isdir(f"{home}/printer_data")), "/home/qidi")
+DEFAULT_PRINTER_DATA_ROOT = f"{HOME}/printer_data"
 BUNDLE_DIRECTORY = "valve-oil"  # naming.BUNDLE_ROOT_NAME; this module imports nothing from the bundle
 
 

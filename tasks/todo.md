@@ -33,6 +33,21 @@ What the installer would do today on a Q2: it refuses before any patch runs. It 
 
 Measured size: comparable to the Smart 5 addition (119 files), plus the platform work below.
 
+### Correction (2026-11-25): the real firmware package
+
+`QIDI_Q2-Q2_V1.1.1.tar.gz` is GitHub's auto-generated source tarball of QIDI's tag. QIDI's actual update package is the release asset `Q2_V1.1.1.zip`, from <https://github.com/QIDITECH/QIDI_Q2/releases/tag/Q2_V1.1.1>:
+
+- The zip: 137130401 bytes, sha256 `4c7d0f5b52d1a780f3e02b92bea6c7b751690c2b4da529eafd2ceb662241ecb7`.
+- It holds the same SOC/MCU/THR layout as the newer printers:
+  - `QD_Q2_SOC_V1.1.1_20260109_Release`, the Debian package `qidi-q2-system` 1.1.1 from Makerbase, sha256 `fcb48d77…`.
+  - `QD_Q2_MCU`, sha256 `eac766ba…`.
+  - `QD_Q2_THR`, sha256 `e114de22…`.
+- The SOC prefix is `QD_Q2_SOC_`. The package still has no `firmware_manifest.json`, so the printer is identified by dpkg.
+- Board images ship inside the deb too: `~/klipper.bin` matches `QD_Q2_MCU` and `~/klipper_THR.bin` matches `QD_Q2_THR`.
+- `~/QD_Q2/{access,bin/client,bin/start.sh}` is the Q2's equivalent of `QIDI_Client/`. Phase 2 uses it.
+- **The deb, not the source tarball, is the stock reference.** The tarball's `drying.conf` and several klippy files (`virtual_sdcard.py`, `gcode.py`, `pause_resume.py`, `box_extras.so`, `autotune_tmc.py`, `motor_constants.py`) differ from what QIDI shipped.
+- `autotune_tmc.py` ships with QIDI's package; the user didn't add it. `color_feeder.py` and `feed_slot.py` are in neither, so on the live printer they're leftovers from earlier firmware.
+
 ## Design principle
 
 Don't scatter `if printer == "q2"` through the code. Add **per-printer platform capabilities** in
@@ -57,7 +72,7 @@ Sketch of the Q2 entry:
     qidi_firmware_delivery: false       # no target_firmware or restore_sets
     managed_boards: none                # boards never read or flashed (explicit flag)
     usb_install: false                  # SSH install only
-    box: none                           # v1: see question 1
+    box: none                           # no Box on the test printer
     macro_layer: legacy                 # gcode_macro.cfg, no klipper-macros-qd
     system_optimizations: [ ...the allow-list that works on the Q2... ]
 ```
@@ -69,14 +84,36 @@ printers.
 
 ### Phase 1: printer user and home from one source of truth  *(L)*
 
-- [ ] New `installer/runtime/printer_home.py`: printer_data is `VO_PRINTER_DATA_ROOT`, else the first existing of `/home/qidi/printer_data` and `/home/mks/printer_data` (qidi first). The user owns printer_data, and home is printer_data's parent. Add `RuntimePaths.home` and `RuntimePaths.user`.
-- [ ] Runtime Python (about 55 sites): replace the `/home/qidi` constants with values derived from `paths`. Two "real printer or fake" checks (`addons_cli.py:170`, `auto_update.py:226`) become "one of the known homes". The `USER` fallback in `auto_update.py:697` becomes the printer_data owner.
-- [ ] Systemd unit templates (13): `User={user}`, plus `remote_screen.py:46` ExecStart.
-- [ ] Verbatim-installed files: `installer/system/*` scripts read `VO_PRINTER_HOME` from their unit's `Environment=`, falling back to `/home/qidi`. Klipper extras and the `klipper/klippy` fork use Klipper's config path or `~`. `config/moonraker.conf` and `crowsnest.conf` get the home substituted at install time.
-- [ ] `package.yaml` paths become relative to home, or use a `{home}` token expanded at load.
-- [ ] Stock-text comparisons (`klipper_tree.QIDI_EXEC_START`, `system_optimizations.py:3068`) are keyed per printer.
-- [ ] Tests: `helpers.py` puts printer_data at `root/home/<user>/printer_data`. Update about 8 test files that assert `/home/qidi`. Add one parameterised test that runs the same install with user `mks`.
-- [ ] Check: `run_installer_core_tests.py` and `check_identifiers.py` pass.
+Design. In the code, system paths are logical absolute paths, which tests re-root under
+`VO_SYSTEM_ROOT`, while `VO_PRINTER_DATA_ROOT` points at a temp dir outside that root. So the
+home can't come from `printer_data.parent`. Instead:
+
+- New `installer/runtime/printer_home.py` (stdlib only):
+  - `HOME` is `$VO_PRINTER_HOME` if set, else the first of `/home/qidi` and `/home/mks` that has `printer_data/`, else `/home/qidi`.
+  - `USER` is `Path(HOME).name`.
+  - Both are evaluated once, at import.
+- Module constants become `f"{HOME}/..."`. On a qidi printer they are byte-for-byte what they are today.
+- `bootstrap.py` (which must import nothing from the bundle) and the scripts installed into `/usr/local/lib` carry the same six-line discovery, each with a comment pointing at `printer_home.py`. A test checks that every copy agrees.
+- Scope is only the code the Q2 runs. The Max 4-only paths (Valve Oil's Klipper tree `klipper/klippy/*`, Box extras, `QIDI_Client` patch targets, `config/` stock mirror, boot_logo) keep their literals and are gated off on the Q2 in Phase 2.
+
+- [x] `printer_home.py`, plus a unit test of the discovery order (qidi first, mks, then the fallback).
+- [x] Runtime constants on paths the Q2 runs: `cli.py`, `bootstrap.py`, `addons*.py`, `auto_update.py` (also its `USER` fallback), `remote_screen.py`, `static_build.py`, `moonraker_*` (spoolman and file_manager only), `system_optimizations.py:80`, `earlier_names.py`, `usb_install.py` message, `status_service.py`, `box_config.py`, `boot_screen.py`.
+- [x] Unit templates: `User={USER}` (13 sites) and the `remote_screen.py:46` ExecStart.
+- [x] `/usr/local/lib` scripts: `vo_status.py`, `vo_addons.py`, `vo_box_monitor.py`, `vo_boot_animation.py`, `vo_klipper_launch.py`.
+- [x] `package.yaml` paths that the Q2 uses: Fluidd and Moonraker targets, using a `{home}` token expanded at load.
+- [x] `install-latest.sh` and `install.sh` fallback: probe `/home/qidi` then `/home/mks`.
+- [x] Tests (the lifecycle install under `mks` was replaced by a subprocess unit test, because lifecycle fixtures hard-code `home/qidi`; to revisit in Phase 2): existing tests pass unchanged (they're the proof that nothing changes on qidi printers), plus one lifecycle install run with `VO_PRINTER_HOME=/home/mks`.
+- [x] Check: `run_installer_core_tests.py` and `check_identifiers.py` pass.
+
+Phase 1 result (2026-11-25):
+
+- 26 files changed, plus the new `printer_home.py` and `tests/host/test_printer_home.py`.
+- The suite went from 50/51 modules passing to 51/52, the only failure being the known sandbox `/tmp` module. Existing tests are unchanged, and `check_identifiers` passes.
+- Carried into Phase 2:
+  - `remote_screen.py` `NGINX_QIDI_ROOT` is matched against QIDI's stock nginx site, and the Q2's site needs checking.
+  - The Fluidd asset name `index-DlFvHGAh.js` is QIDI's Max 4 bundle.
+  - The probe needs to confirm whether `/home/qidi/printer_data` exists on the Q2: `/home/qidi` there is root-owned and has one subdirectory.
+- Don't commit `.claude/` or `.mcp.json`: they're sandbox mount placeholders.
 
 ### Phase 2: per-printer platform capabilities  *(L)*
 
@@ -89,11 +126,13 @@ printers.
 - [ ] `usb_install: false`: the USB drive image and `postinst` refuse the Q2 cleanly, and the docs say SSH only.
 - [ ] Tests: printer-matrix tests for each capability, and a test that an existing printer's plan is identical before and after.
 
-### Phase 3: Q2 stock snapshot  *(S)*
+### Phase 3: Q2 stock snapshot  *(S)*  ✅ done 2026-12-16
 
-- [ ] `installer/stock/qidi-q2-defaults/firmwares/1.1.1/config/`: QIDI's files byte for byte (CRLF kept, copyright e-mails redacted), leaving out the runtime files (`saved_variables.cfg.bak`, `MCU_ID.cfg`, `box.cfg` if it is generated).
-- [ ] `README.md` records the source release URL, the tarball sha256 and size, and the per-file hashes (see question 2 about the mirror).
-- [ ] Record the Q2's Klipper and Moonraker trees from the release (file hashes) in `openspec/observations/qidi-platform.md`.
+- [x] `installer/stock/qidi-q2-defaults/firmwares/1.1.1/config/`, 11 files, byte for byte from the mirror. The mirror was checked against QIDI's zip: it is identical to the SOC deb's `home/mks/printer_data/config` apart from the excluded `.bak`. Line endings are kept (`drying.conf` is CRLF), and there were no e-mails to redact.
+  - Excluded: `saved_variables.cfg.bak`, and `box.cfg`, which `box_detect.so` rewrites from `~/cfg_with_<n>`, with a Box serial in it. `MCU_ID.cfg`, `saved_variables.cfg` and `timelapse.cfg` aren't shipped.
+- [x] The snapshot `README.md` cites the mirror (<https://github.com/Robert-Kauth/Qidi-Q2-Defaults>), commit `c98876554b5e769dc2eba1f71d64b490dbe69e49`, and the archive and SOC hashes.
+- [x] The "QIDI Q2" section in `openspec/observations/qidi-platform.md` covers the package, host, and Klipper and stock config. Per-file tree hashes live in the mirror itself, so they aren't copied here.
+- Checks: `check_identifiers` and `check_stock_config` pass. The `openspec` CLI isn't installed here, so `openspec validate` hasn't run.
 
 ### Phase 4: preflight and patches for the Q2  *(M)*
 
@@ -141,12 +180,13 @@ printers.
   4. Update Valve Oil to a second local build, uninstall, then run `restore.sh`. Collect the logs and the support bundle.
 - [ ] Fill in the Review section below.
 
-## Open questions (answer before Phase 1)
+## Answered questions (user, 2026-11-25)
 
-1. **QIDI Box on the Q2:** do you have one connected? The Q2's Box is QIDI's original USB Box, and almost none of Valve Oil's Box features apply to it. Recommendation for v1: Box features off, leaving QIDI's own Box macros untouched and working.
-2. **Stock mirror:** requirement 3 expects a `thelegendtubaguy/Qidi-Q2-Defaults` mirror. For a local branch, I'd use QIDI's own GitHub release (URL and sha256) as the source of record, and note that the maintainer will need a mirror before upstreaming.
-3. **Testing on your printer:** your live config differs a lot from stock. You've moved `homing_override` into printer.cfg, moved PRINT_START, PAUSE and RESUME into custom_macros.cfg, added `description:` lines to every macro, added autotune_tmc, and more. A real install test needs stock v1.1.1 config, backed up first, with your changes re-applied afterwards. Is that acceptable?
-4. **Live Klipper vs the release:** your `~/klipper` has `color_feeder.py` and `feed_slot.py`, which the release doesn't ship. Before Phase 4, a second read-only probe hashes your klippy and moonraker trees, to confirm the printer really runs the v1.1.1 release.
+1. **QIDI Box:** the user has no Box on their Q2, so the Box stays `box: none`. Valve Oil's Box features are off on the Q2, QIDI's Box files are left untouched, and Box behaviour is untested.
+2. **Stock mirror:** done. The mirror is <https://github.com/Robert-Kauth/Qidi-Q2-Defaults>, with tag `qidi-q2-firmware-1.1.1-4c7d0f5b…`, which points at commit `c98876554b5e769dc2eba1f71d64b490dbe69e49`.
+3. **Testing:** the user agreed to back up the config, reset it to stock v1.1.1 for the Phase 8 test, and re-apply their changes afterwards. I'll give exact steps then.
+4. **Live Klipper vs the release:** still open. A second read-only probe hashes the user's klippy and moonraker trees before Phase 4.
+5. **Plan:** approved. Start with Phase 1; the user commits on `dev`.
 
 ## Review
 

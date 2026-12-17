@@ -12,12 +12,13 @@ from .errors import InstallerError
 from .locking import acquire
 from .manifest import load_manifest
 from .models import RuntimePaths
+from .printer_home import HOME
 from .reporter import create_reporter
 from .safety import ensure_no_recovery_sentinel
 from .sudo import SudoError, authenticate_sudo
 
 SYSTEM_ROOT_ENV = "VO_SYSTEM_ROOT"
-DEFAULT_PRINTER_DATA_ROOT = Path("/home/qidi/printer_data")
+DEFAULT_PRINTER_DATA_ROOT = Path(HOME) / "printer_data"
 
 
 def main(

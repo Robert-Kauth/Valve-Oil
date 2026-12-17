@@ -15,6 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .errors import InstallerError
+from .printer_home import USER
 from .qidiclient_firmware_popup import BUILDS
 
 MONITOR_OPERATION = "box_monitor"
@@ -43,7 +44,7 @@ ConditionPathExists={MONITOR_FILE}
 
 [Service]
 Type=simple
-User=qidi
+User={USER}
 ExecStart=/usr/bin/python3 -I -S {MONITOR_FILE}
 Nice=10
 

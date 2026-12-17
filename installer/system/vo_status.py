@@ -104,7 +104,9 @@ from pathlib import Path
 STATUS_SCHEMA = 1
 LISTEN_HOST = "127.0.0.1"
 LISTEN_PORT = 7133
-HOME = Path("/home/qidi")
+# The printer user's home, found as installer/runtime/printer_home.py finds it.
+HOME = Path(os.environ.get("VO_PRINTER_HOME") or next(
+    (home for home in ("/home/qidi", "/home/mks") if os.path.isdir(f"{home}/printer_data")), "/home/qidi"))
 PRINTER_DATA = HOME / "printer_data"
 # Written by installer/runtime/valve_oil_status.py.
 STATUS_FILE = PRINTER_DATA / ".vo_status.json"

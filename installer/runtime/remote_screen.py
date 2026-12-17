@@ -7,6 +7,7 @@ from pathlib import Path
 from .static_build import FLUIDD, VALVE_OIL_UI
 from .errors import InstallerError
 from .naming import earlier_marker
+from .printer_home import HOME, USER
 
 
 # The Fluidd Printer screen card connects through nginx to a package-owned screen service.
@@ -41,9 +42,9 @@ ConditionPathExists={SERVER_FILE}
 
 [Service]
 Type=simple
-User=qidi
+User={USER}
 SupplementaryGroups=video input
-ExecStart=/home/qidi/moonraker-env/bin/python3 {SERVER_FILE}
+ExecStart={HOME}/moonraker-env/bin/python3 {SERVER_FILE}
 Restart=on-failure
 RestartSec=10
 Nice=10

@@ -11,3 +11,5 @@ dist/
 .pi-subagents/
 vo-local/
 tasks/*.tar.gz
+.claude/
+.mcp.json

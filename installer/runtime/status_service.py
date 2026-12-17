@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .errors import InstallerError
 from .naming import has_marker
+from .printer_home import USER
 
 
 # The Valve Oil section of Fluidd and Valve Oil UI reach a package-owned status and settings service through the Fluidd
@@ -34,7 +35,7 @@ ConditionPathExists={SERVER_FILE}
 
 [Service]
 Type=simple
-User=qidi
+User={USER}
 ExecStart=/usr/bin/python3 -I {SERVER_FILE}
 Restart=on-failure
 RestartSec=10

@@ -19,6 +19,7 @@ from typing import Any, Callable
 from .errors import InstallerError
 from .models import AddonSpec, AddonsSpec, SystemKernelModuleSpec, SystemWheelSpec
 from .naming import has_marker
+from .printer_home import HOME, USER
 from .sudo import run_sudo
 
 
@@ -28,10 +29,10 @@ from .sudo import run_sudo
 # configuration under printer_data/config, and no Moonraker update manager entries. The one exception is an add-on
 # that needs a kernel module QIDI's kernel lacks: the package's build of the module and the script that loads it go in a
 # root-owned directory under SYSTEM_ROOT, since root loads them.
-ROOT = "/home/qidi/vo-addons"
+ROOT = f"{HOME}/vo-addons"
 # Releases up to 26.11.18.1 installed add-ons here. 26.11.18.2 moved ROOT without moving them; move_earlier_addons
 # moves them now.
-EARLIER_ROOT = "/home/qidi/tltg-addons"
+EARLIER_ROOT = f"{HOME}/tltg-addons"
 SYSTEM_ROOT = "/usr/local/lib/vo-addons"
 # Where releases before 26.11.22.3 put add-on kernel modules; move_earlier_addons moves them with their add-on.
 EARLIER_SYSTEM_ROOT = "/usr/local/lib/tltg-addons"
@@ -151,8 +152,8 @@ def _data_marked(data: Path) -> bool:
 OCTOEVERYWHERE_STATUS_PORT = 7132
 # OctoEverywhere and Obico both relay Fluidd and the camera and watch prints; running both doubles the load for nothing.
 REMOTE_ACCESS = "remote-access"
-OCTOEVERYWHERE_LOG_DIR = "/home/qidi/printer_data/logs"
-OCTOEVERYWHERE_MOONRAKER_CONF = "/home/qidi/printer_data/config/moonraker.conf"
+OCTOEVERYWHERE_LOG_DIR = f"{HOME}/printer_data/logs"
+OCTOEVERYWHERE_MOONRAKER_CONF = f"{HOME}/printer_data/config/moonraker.conf"
 
 
 def _octoeverywhere_unit(paths: AddonPaths) -> str:
@@ -178,7 +179,7 @@ ConditionPathExists={paths.code}/{MARKER}
 
 [Service]
 Type=simple
-User=qidi
+User={USER}
 WorkingDirectory={paths.app}
 Environment="MALLOC_TRIM_THRESHOLD_=65536"
 Environment="MALLOC_ARENA_MAX=2"
@@ -200,7 +201,7 @@ OCTOEVERYWHERE = AddonDefinition(
     description="Remote access to Fluidd, print notifications, and AI failure detection from anywhere.",
     homepage="https://octoeverywhere.com",
     service="octoeverywhere",
-    foreign_paths=("/home/qidi/octoeverywhere", "/home/qidi/octoeverywhere-env"),
+    foreign_paths=(f"{HOME}/octoeverywhere", f"{HOME}/octoeverywhere-env"),
     render_unit=_octoeverywhere_unit,
     exclusive_group=REMOTE_ACCESS,
     # The plugin refuses to start without its config and storage directories.
@@ -226,7 +227,7 @@ OCTOEVERYWHERE = AddonDefinition(
 OBICO_CLOUD = "https://app.obico.io"
 OBICO_CONFIG = "moonraker-obico.cfg"
 OBICO_STATUS = "vo-status.json"
-OBICO_LOG = "/home/qidi/printer_data/logs/moonraker-obico.log"
+OBICO_LOG = f"{HOME}/printer_data/logs/moonraker-obico.log"
 OBICO_LAUNCHER = "vo_obico.py"
 
 
@@ -241,7 +242,7 @@ ConditionPathExists={paths.code}/{MARKER}
 
 [Service]
 Type=simple
-User=qidi
+User={USER}
 WorkingDirectory={paths.app}
 Environment="VO_OBICO_STATUS={paths.data}/{OBICO_STATUS}"
 Environment="MALLOC_TRIM_THRESHOLD_=65536"
@@ -265,7 +266,7 @@ OBICO = AddonDefinition(
     homepage="https://www.obico.io",
     # Moonraker lists moonraker-obico among the services Fluidd's power menu may control.
     service="moonraker-obico",
-    foreign_paths=("/home/qidi/moonraker-obico", "/home/qidi/moonraker-obico-env"),
+    foreign_paths=(f"{HOME}/moonraker-obico", f"{HOME}/moonraker-obico-env"),
     render_unit=_obico_unit,
     settings={
         OBICO_CONFIG: {
@@ -308,7 +309,7 @@ ConditionPathExists={paths.code}/{MARKER}
 
 [Service]
 Type=simple
-User=qidi
+User={USER}
 WorkingDirectory={paths.data}
 ExecStart={paths.app}/tailscaled --tun=userspace-networking --statedir={paths.data} --socket={paths.data}/{TAILSCALE_SOCKET} --port={TAILSCALE_PORT}
 Restart=always
@@ -355,7 +356,7 @@ ConditionPathExists={paths.code}/{MARKER}
 
 [Service]
 Type=simple
-User=qidi
+User={USER}
 WorkingDirectory={paths.data}
 # As root: the tun module, on the kernel builds it is made for only.
 ExecStartPre=+{paths.system}/{MODULE_LOADER}

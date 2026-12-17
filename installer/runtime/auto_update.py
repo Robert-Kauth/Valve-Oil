@@ -46,6 +46,7 @@ from .fs_atomic import atomic_write_text
 from .models import RuntimePaths
 from .path_safety import ensure_external_path_has_no_symlink_components
 from .postflight import verify_install_postflight
+from .printer_home import HOME, USER
 from .process_restart import ProcessRestartError, restart_entries, restart_pending
 from .manifest import ManifestValidationError, load_manifest
 from .state_file import StateValidationError, load_installed_state
@@ -86,7 +87,7 @@ SERVICE_OPERATION = "auto_update_service"
 TIMER_OPERATION = "auto_update_timer"
 SERVICE_FILE = str(SYSTEMD_DIR / SERVICE_NAME)
 TIMER_FILE = str(SYSTEMD_DIR / TIMER_NAME)
-INSTALLED_BUNDLE = Path("/home/qidi") / BUNDLE_ROOT_NAME
+INSTALLED_BUNDLE = Path(HOME) / BUNDLE_ROOT_NAME
 SERVICE_MARKER = "# vo:auto-update-service\n"
 TIMER_MARKER = "# vo:auto-update-timer\n"
 SERVICE_CONTENT = SERVICE_MARKER + f"""\
@@ -100,7 +101,7 @@ ConditionPathExists={INSTALLED_BUNDLE}/auto-update.sh
 
 [Service]
 Type=oneshot
-User=qidi
+User={USER}
 WorkingDirectory={INSTALLED_BUNDLE}
 UnsetEnvironment={' '.join(URL_OVERRIDE_ENVIRONMENT)}
 ExecStart={INSTALLED_BUNDLE}/auto-update.sh --run
@@ -694,7 +695,7 @@ def current_user() -> str:
     try:
         return pwd.getpwuid(os.getuid()).pw_name
     except KeyError:
-        return os.environ.get("USER", "qidi")
+        return os.environ.get("USER", USER)
 
 
 # ---- state ------------------------------------------------------------------------------------------------------------

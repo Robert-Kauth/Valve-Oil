@@ -43,6 +43,7 @@ from .locking import acquire, acquire_shared
 from .manifest import ManifestValidationError, load_manifest
 from .models import RuntimePaths, SystemOptimizationCliOptions
 from .ownership import repair_installer_ownership
+from .printer_home import HOME
 from .reporter import create_reporter
 from .run_log import LoggingReporter, open_run_log
 from .restore_helper import RestoreHelperError, run_restore_helper
@@ -60,9 +61,9 @@ from .board_firmware import board_preflight, deliver_board_firmware, existing_in
 from .box_firmware import run_box_firmware
 from .mainboard_firmware import run_mainboard_firmware
 
-DEFAULT_PRINTER_DATA_ROOT = Path("/home/qidi/printer_data")
+DEFAULT_PRINTER_DATA_ROOT = Path(HOME) / "printer_data"
 USB_ORIGIN_ENV = "VO_USB_INSTALL"  # set by the USB installer for the runs it starts (usb_install.py)
-DEFAULT_FIRMWARE_MANIFEST = Path("/home/qidi/update/firmware_manifest.json")
+DEFAULT_FIRMWARE_MANIFEST = Path(HOME) / "update/firmware_manifest.json"
 DEFAULT_MOONRAKER_URL = "http://127.0.0.1:7125/printer/objects/query?print_stats"
 FIRMWARE_MODES = {"box-firmware", "mainboard-firmware"}
 AUTO_UPDATE_SWITCH_MODES = {"enable-auto-updates", "disable-auto-updates", "auto-update-status"}

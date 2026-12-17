@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from .errors import InstallerError
+from .printer_home import HOME
 
 
 OPERATION = "moonraker_spoolman_box_slots"
-FILE = "/home/qidi/moonraker/moonraker/components/spoolman.py"
+FILE = f"{HOME}/moonraker/moonraker/components/spoolman.py"
 RESTART_SERVICE = "moonraker.service"
 
 # QIDI ships Moonraker 0.9.3's Spoolman component unchanged. Upstream later fixed two problems that a QIDI Box hits

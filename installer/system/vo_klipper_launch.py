@@ -27,14 +27,17 @@ import sys
 import time
 import uuid
 
+# The printer user's home, found as installer/runtime/printer_home.py finds it.
+HOME = os.environ.get("VO_PRINTER_HOME") or next(
+    (home for home in ("/home/qidi", "/home/mks") if os.path.isdir(f"{home}/printer_data")), "/home/qidi")
 DEFAULTS = {
-    "python": "/home/qidi/klippy-env/bin/python",
-    "qidi_klippy_py": "/home/qidi/klipper/klippy/klippy.py",
-    "qidi_workdir": "/home/qidi/klipper",
-    "qidi_klippy": "/home/qidi/klipper/klippy",
-    "tree_root": "/home/qidi/vo-klipper",
-    "printer_data": "/home/qidi/printer_data",
-    "firmware_manifest": "/home/qidi/update/firmware_manifest.json",
+    "python": f"{HOME}/klippy-env/bin/python",
+    "qidi_klippy_py": f"{HOME}/klipper/klippy/klippy.py",
+    "qidi_workdir": f"{HOME}/klipper",
+    "qidi_klippy": f"{HOME}/klipper/klippy",
+    "tree_root": f"{HOME}/vo-klipper",
+    "printer_data": f"{HOME}/printer_data",
+    "firmware_manifest": f"{HOME}/update/firmware_manifest.json",
     "dropin": "/etc/systemd/system/klipper.service.d/vo-klipper.conf",
 }
 MARKER = ".vo-klipper.json"

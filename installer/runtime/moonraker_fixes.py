@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .errors import InstallerError
 from .naming import has_marker
+from .printer_home import HOME
 
 
 # Fixes for QIDI's compiled Moonraker components, which can't be patched as source. The module is installed in
@@ -12,7 +13,7 @@ from .naming import has_marker
 # code as Moonraker loads it. Removing both files restores stock Moonraker.
 MODULE_OPERATION = "moonraker_fixes_module"
 PATH_OPERATION = "moonraker_fixes_path"
-SITE_PACKAGES = "/home/qidi/moonraker-env/lib/python3.9/site-packages"
+SITE_PACKAGES = f"{HOME}/moonraker-env/lib/python3.9/site-packages"
 MODULE_NAME = "vo_moonraker_fixes"
 MODULE_FILE = f"{SITE_PACKAGES}/{MODULE_NAME}.py"
 PATH_FILE = f"{SITE_PACKAGES}/vo-moonraker-fixes.pth"

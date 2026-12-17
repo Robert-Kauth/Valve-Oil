@@ -18,7 +18,18 @@ PRINTER_OWNER=
 if [ "$(id -u)" -eq 0 ]; then
   # The installer runs as the user who owns printer_data, so unpack it in that
   # user's home, owned by that user, rather than root's.
-  PRINTER_UID=$(stat -c %u "${VO_PRINTER_DATA_ROOT:-${TLTG_OPTIMIZED_PRINTER_DATA_ROOT:-/home/qidi/printer_data}}" 2>/dev/null || true)
+  # The printer user's home, found as installer/runtime/printer_home.py finds it.
+  PRINTER_HOME=${VO_PRINTER_HOME:-}
+  if [ -z "$PRINTER_HOME" ]; then
+    PRINTER_HOME=/home/qidi
+    for home in /home/qidi /home/mks; do
+      if [ -d "$home/printer_data" ]; then
+        PRINTER_HOME=$home
+        break
+      fi
+    done
+  fi
+  PRINTER_UID=$(stat -c %u "${VO_PRINTER_DATA_ROOT:-${TLTG_OPTIMIZED_PRINTER_DATA_ROOT:-$PRINTER_HOME/printer_data}}" 2>/dev/null || true)
   if [ -n "$PRINTER_UID" ] && [ "$PRINTER_UID" != 0 ]; then
     PRINTER_ENTRY=$(getent passwd "$PRINTER_UID" || true)
     if [ -n "$PRINTER_ENTRY" ]; then

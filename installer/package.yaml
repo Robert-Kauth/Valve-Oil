@@ -896,14 +896,14 @@ system_optimizations:
     destination: /home/qidi/QIDI_Client/access
     restart_service: qidi-client.service
   moonraker_file_manager:
-    file: /home/qidi/moonraker/moonraker/components/file_manager/file_manager.py
+    file: "{home}/moonraker/moonraker/components/file_manager/file_manager.py"
     restart_service: moonraker.service
   moonraker_metadata_3mf:
-    file: /home/qidi/moonraker/moonraker/components/file_manager/metadata.py
+    file: "{home}/moonraker/moonraker/components/file_manager/metadata.py"
     restart_service: moonraker.service
   fluidd_box_filament_ids:
-    file: /home/qidi/fluidd/assets/index-DlFvHGAh.js
-    service_worker: /home/qidi/fluidd/sw.js
+    file: "{home}/fluidd/assets/index-DlFvHGAh.js"
+    service_worker: "{home}/fluidd/sw.js"
   # The project's Fluidd fork release; the bundle builder downloads and verifies it.
   fluidd_build:
     version: v1.37.7-vo-c7b33a4

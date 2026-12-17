@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from .errors import InstallerError
 from .naming import has_marker
+from .printer_home import HOME
 
 
 # QIDI's Moonraker already uses msgspec for JSON and uvloop for its event loop when it can import them, but QIDI's
@@ -18,7 +19,7 @@ from .naming import has_marker
 # virtualenv's import path, so nothing QIDI installed is replaced and removal restores stock Moonraker.
 OPERATION = "moonraker_speedups"
 PATH_OPERATION = "moonraker_speedups_path"
-DESTINATION = "/home/qidi/vo-moonraker-speedups"
+DESTINATION = f"{HOME}/vo-moonraker-speedups"
 # Updates stage the new packages beside the destination and keep the replaced ones until the host transaction ends.
 STAGING = f"{DESTINATION}.vo-staging"
 PREVIOUS = f"{DESTINATION}.vo-previous"
@@ -26,7 +27,7 @@ REMOVING = f"{DESTINATION}.vo-removing"
 # Marks the directory as package-owned and records the wheels it was extracted from.
 MARKER = ".vo-moonraker-speedups"
 # The wheels are built for QIDI's Python 3.9 virtualenv.
-SITE_PACKAGES = "/home/qidi/moonraker-env/lib/python3.9/site-packages"
+SITE_PACKAGES = f"{HOME}/moonraker-env/lib/python3.9/site-packages"
 PATH_FILE = f"{SITE_PACKAGES}/vo-moonraker-speedups.pth"
 RESTART_SERVICE = "moonraker.service"
 # Package-created path files start with a marker line so later package versions replace earlier ones.
@@ -35,7 +36,7 @@ PATH_CONTENT = PATH_MARKER + f"{DESTINATION}\n"
 # Klipper's vo_klipper_fixes encodes the status it sends Moonraker with msgspec when it can import it. A second path
 # file adds the same directory to QIDI's Klipper virtualenv, also Python 3.9; Klipper doesn't use uvloop.
 KLIPPER_PATH_OPERATION = "klipper_speedups_path"
-KLIPPER_SITE_PACKAGES = "/home/qidi/klippy-env/lib/python3.9/site-packages"
+KLIPPER_SITE_PACKAGES = f"{HOME}/klippy-env/lib/python3.9/site-packages"
 KLIPPER_PATH_FILE = f"{KLIPPER_SITE_PACKAGES}/vo-klipper-speedups.pth"
 KLIPPER_RESTART_SERVICE = "klipper.service"
 KLIPPER_PATH_MARKER = "# vo:klipper-speedups\n"

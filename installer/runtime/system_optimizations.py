@@ -70,6 +70,7 @@ from .models import (
     SystemRockchipRootSyncSpec,
 )
 from .path_safety import ensure_runtime_path_has_no_symlink_components
+from .printer_home import HOME
 from .process_restart import server_info_url
 from .install_screen import touchscreen_held
 from .safety import FIRMWARE_UPDATE_RUN_ENV
@@ -77,7 +78,7 @@ from .state_file import StateValidationError, load_installed_state, write_instal
 from .sudo import authenticate_sudo, run_sudo, run_sudo_ignore_failure, run_sudo_or_raise
 
 SYSTEM_ROOT_ENV = "VO_SYSTEM_ROOT"
-DEFAULT_PRINTER_DATA_ROOT = Path("/home/qidi/printer_data")
+DEFAULT_PRINTER_DATA_ROOT = Path(HOME) / "printer_data"
 SYSTEM_BACKUP_DIR = "vo_system_backups"
 SYSTEM_JOURNAL = ".vo_system_journal.json"
 LEGACY_MIGRATION_JOURNAL = ".vo_system_ledger_migration.json"

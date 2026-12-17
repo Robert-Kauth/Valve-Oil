@@ -27,6 +27,7 @@ import urllib.request
 from pathlib import Path
 
 from . import errors, install_flow, install_screen, progress, safety
+from .printer_home import HOME
 from .progress_screen import ProgressScreen, clock_text as _clock
 from .board_firmware import BoardAdmissionError
 from .errors import ActivePrintError, InstallerError, OperationCancelled, PrinterStateError, RollbackFailedError
@@ -37,7 +38,7 @@ from .sudo import popen_sudo, run_sudo
 DRIVE_LOG_NAME = "valve-oil-install.log"  # at the drive's root, where the finish and failure screens say it is
 # Written by the hand-off package when it found no restore set for the printer's QIDI firmware, or one that didn't
 # match its SHA256SUMS: QIDI's update folder was emptied by the Offline Update and could not be put back.
-NO_RESTORE_SET_MARKERS = (Path("/home/qidi/update/.valve-oil-no-restore-set"),)
+NO_RESTORE_SET_MARKERS = (Path(HOME) / "update/.valve-oil-no-restore-set",)
 HANDOFF_STATUS = ".cache/valve-oil/usb/restore"  # in the printer user's home
 # Also in the printer user's home: the launcher stopped QIDI's app to show its starting screen (installer/usb/launch.sh),
 # and the session takes the app over from it.

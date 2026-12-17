@@ -24,13 +24,15 @@ from pathlib import Path
 
 LISTEN_HOST = "127.0.0.1"
 LISTEN_PORT = 7131
-BUNDLE = Path("/home/qidi/valve-oil")
+# The printer user's home, found as installer/runtime/printer_home.py finds it.
+HOME = Path(os.environ.get("VO_PRINTER_HOME") or next(
+    (home for home in ("/home/qidi", "/home/mks") if os.path.isdir(f"{home}/printer_data")), "/home/qidi"))
+BUNDLE = HOME / "valve-oil"
 ADDONS_SH = BUNDLE / "addons.sh"
 MANIFEST = BUNDLE / "installer/package.yaml"
-HOME = Path("/home/qidi")
 ADDONS_ROOT = HOME / "vo-addons"
 UNIT_DIR = Path("/etc/systemd/system")
-STATE_DIR = Path("/home/qidi/.cache/valve-oil/addons")
+STATE_DIR = HOME / ".cache/valve-oil/addons"
 JOB_FILE = STATE_DIR / "job.json"
 JOB_LOG = STATE_DIR / "job.log"
 JOB_RC = STATE_DIR / "job.rc"

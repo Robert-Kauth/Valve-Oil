@@ -280,6 +280,47 @@ Comparisons in this section are against Plus 5 firmware `01.01.02.01`, released 
 - Whether QIDI's `M84` before homing is needed for that repeatability.
 - What writes `general.lan_mode` `"1"`.
 
+## QIDI Q2
+
+The Q2 runs QIDI's earlier, Makerbase-built platform, not the Max 4's, Plus 5's and Smart 5's. Runtime-confirmed bullets come from one owner's Q2 on QIDI firmware `1.1.1`, read on 2026-11-25 with a read-only survey. Its config had been edited by the owner, so that printer's config isn't evidence of QIDI's. Unless a bullet says otherwise, the observations elsewhere in this file aren't established for the Q2.
+
+### Firmware packages
+
+- **Config-confirmed:** QIDI publishes Q2 firmware as GitHub releases of `QIDITECH/QIDI_Q2`. `Qidi-Q2-Defaults` commit `c98876554b5e769dc2eba1f71d64b490dbe69e49` mirrors release asset `Q2_V1.1.1.zip`, 137,130,401 bytes, SHA-256 `4c7d0f5b52d1a780f3e02b92bea6c7b751690c2b4da529eafd2ceb662241ecb7`. It holds three files and no firmware manifest:
+
+  | File | Size | SHA-256 |
+  |---|---|---|
+  | `QD_Q2_SOC_V1.1.1_20260109_Release` | 137,066,788 | `fcb48d77cbf707079cee2ecc00913f539d80d2221e16935592738c449e6eb700` |
+  | `QD_Q2_MCU` | 46,740 | `eac766bab0ba71cff1ec4a09ea51ad4d80bd0f6996466d8818e02412ba90df70` |
+  | `QD_Q2_THR` | 34,780 | `e114de22c629167381b68eb6e477b2a8dc93ee98fb2fbdb3c828f95a224c8f8b` |
+
+- **Config-confirmed:** the release's "Source code" tarball isn't what the printer installs. Its `drying.conf`, and its `virtual_sdcard.py`, `gcode.py`, `pause_resume.py`, `box_extras.so`, `autotune_tmc.py`, `motor_constants.py` and `motor_database.cfg`, differ from the SOC package's.
+- **Config-confirmed:** the SOC payload is Debian package `qidi-q2-system` `1.1.1` (Maintainer `Makerbase`, arm64). It installs:
+  - `/home/mks/printer_data/config/`, the `klipper/klippy`, `moonraker/moonraker` and `fluidd` (v1.30.4) trees, and the touchscreen app `~/QD_Q2/bin/client` (SHA-256 `fa63e0a7…`), started by `~/QD_Q2/bin/start.sh` and pinned to CPU 0;
+  - the Box templates `~/cfg_with_0`–`cfg_with_4`, the board images `~/klipper.bin` and `~/klipper_THR.bin` (byte-identical to `QD_Q2_MCU` and `QD_Q2_THR`), and `algo_app` with its unit.
+- **Config-confirmed:** `preinst` deletes QIDI's compiled Box modules and `feedermonitor` before unpacking, along with any `mcu_box_to_v2_*.bin`. `postinst` resets ownership to `mks:netdev` and modes on the config, Klipper, Moonraker and Fluidd trees, restores `saved_variables.cfg` from the shipped `.bak` only when none existed, enables and starts `algo_app.service`, and appends `System_1.1.1` to `~/iso_version.txt`.
+- **Static-recovered:** the touchscreen app reads offline updates from `printer_data/gcodes/USB/QD_Update/`. It knows the names `QD_Q2_SOC`, `QD_Q2_PATCH`, `QD_Q2_MCU`, `QD_Q2_THR` and `QD_Q2_BOX`, copies the board images to `~/klipper*.bin`, and installs the package with `dpkg -i --force-overwrite` (strings also name `mks.deb`). It logs to `/root/makerbase-client/mksclient.log`.
+
+### Host
+
+- **Runtime-confirmed:**
+  - The printer user is `mks` (uid 1001, group `netdev`), home `/home/mks`. `/home/qidi` exists, owned by root, holding only an empty `video/`.
+  - The OS is Debian 11.11, aarch64, kernel `5.10.160 #1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025`.
+  - `python3`, `~/klippy-env` and `~/moonraker-env` are Python 3.9.2.
+  - There is no `firmware_manifest.json` and no `~/update/`. The firmware shows only as the installed `qidi-q2-system 1.1.1`.
+- **Runtime-confirmed:** services:
+  - `klipper.service` and `moonraker.service` run as `User=mks`, with QIDI's other printers' unit shape: `ExecStart=/home/mks/klippy-env/bin/python $KLIPPER_ARGS`, and `EnvironmentFile` under `printer_data/systemd/`.
+  - The touchscreen runs as `makerbase-client.service`; there is no `qidi-client.service` and no `QIDI_Client/`.
+  - Also present: `klipper-mcu.service`, `algo_app.service`, `makerbase-wlan0`, `makerbase-webcam`, `makerbase-mac`, `crowsnest` and `nginx`. `makerbase-byid` and `rockchip.service` fail.
+
+### Klipper and stock configuration
+
+- **Config-confirmed:** the `klippy` tree has 216 files and predates Klipper v0.14 (`toolhead.py` has `LookAheadQueue`, and there is no `motion_queuing`). Its compiled extras are `aht20_f`, `air`, `box_detect`, `box_extras`, `box_rfid`, `box_stepper`, `buttons_irq`, `cs1237`, `heater_air_core` and `hx711`. There's no `box485*`, `box2base`, `multi_color_controller`, `closed_loop`, `box_config.py` or `print_stats_manager.py`, so `SET_PRINT_SUB_STATUS` doesn't exist.
+- **Config-confirmed:** the shipped config is `printer.cfg`, a single `gcode_macro.cfg` (no `klipper-macros-qd/`), `KAMP_Settings.cfg`, `plr.cfg`, `box.cfg`, `box1.cfg`–`box4.cfg`, `moonraker.conf`, `drying.conf`, `officiall_filas_list.cfg` and `saved_variables.cfg.bak`.
+  - `printer.cfg` includes `timelapse.cfg`, which the package doesn't ship.
+  - `drying.conf` uses CRLF line endings and the rest use LF.
+- **Static-recovered:** `box_detect.so` rewrites `box.cfg` from `~/cfg_with_<n>` as Boxes are connected. Those templates add `[box_extras]`, an `[mcu mcu_box1]` serial, and an `UNLOAD_FILAMENT` macro.
+
 ## Klipper shutdown reporting
 
 - **Config-confirmed:** `klipper/klippy/extras/print_stats_manager.py` is byte-identical in the captured `01.01.06.04` and `01.01.07.01` defaults (LF-normalized SHA-256 `8fc2f3150c1b5da407bd3175d5c38e830ec73a349cb419110a32e449f5fc8858`; the live `01.01.07.01` file uses CRLF, SHA-256 `f5d5f58d17dc6dbbae359a955535d4eec0de2085863d25167dbd14c312abef6d`). It handles every `gcode:command_error` by setting main status `ready`. Leaving `printing` runs `SET_TMC_FIELD ... tpwmthrs VELOCITY=9999999999` for `stepper_z` and `stepper_z1` through `run_script_from_command` before the status changes.
@@ -343,7 +384,7 @@ Comparisons in this section are against Plus 5 firmware `01.01.02.01`, released 
 - **Harness-recovered (QIDI's `c_helper.so` through cffi in an arm64 Python 3.9 container):** 500,000 changing `extruder_set_pressure_advance` calls with `itersolve_generate_steps` advancing the flush time grew RSS by about 23 MB, about 48 bytes each; with upstream `af81d23fe` applied, 64 KB. 50 serial queues allocated and freed left 100 descriptors open; with upstream `6d43f8b3d` applied, none.
 - **Runtime-confirmed (project Max 4 `01.01.07.01` and Plus 5 `01.01.02.01`, 2026-11-16):** `free -m` reports 486 MB total memory.
 - **Static-recovered:** the functions `tltg_klipper_fixes` replaces are identical in `01.01.06.04`, `01.01.06.05`, and `01.01.07.01`, and lack upstream's later fixes, including `MCU._handle_starting` calling `invoke_async_shutdown` without its required `details` argument.
-- **Config-confirmed:** QIDI's `resonance_tester.py` and `shaper_calibrate.py` (`01.01.06.04` through `01.01.07.01`, and Plus 5 `01.01.02.01`) are upstream's from before 2024-11-12 (`6d1256ddc`), without the sweeping test (`16b4b6b30`) or the per-run `ACCEL_PER_HZ`; QIDI's only change prefixes `adxl345 ` to `CHIPS=` names. Stock `printer.cfg` sets `accel_per_hz: 150` and the probe point `195, 195, 10` (Max 4) or `162, 162, 10` (Plus 5); `qd_macro.cfg` runs `SHAPER_CALIBRATE` with no parameters. The test runs to `max_freq`, by default 133.33 Hz, so QIDI's test peaks at 20000 mm/s², which is the Plus 5's `max_accel` (the Max 4's is 30000). `_run_test` prepares the test before it moves to the test point, then starts each accelerometer and stops it only after the test's moves return, so an error raised during the moves leaves the accelerometer measuring.
+- **Config-confirmed:** QIDI's `resonance_tester.py` and `shaper_calibrate.py` (`01.01.06.04` through `01.01.07.01`, and Plus 5 `01.01.02.01`) are upstream's from before 2024-11-12 (`6d1256ddc`), without the sweeping test (`16b4b6b30`) or the per-run `ACCEL_PER_HZ`; QIDI's only change prefixes `"adxl345 "` to `CHIPS=` names. Stock `printer.cfg` sets `accel_per_hz: 150` and the probe point `195, 195, 10` (Max 4) or `162, 162, 10` (Plus 5); `qd_macro.cfg` runs `SHAPER_CALIBRATE` with no parameters. The test runs to `max_freq`, by default 133.33 Hz, so QIDI's test peaks at 20000 mm/s², which is the Plus 5's `max_accel` (the Max 4's is 30000). `_run_test` prepares the test before it moves to the test point, then starts each accelerometer and stops it only after the test's moves return, so an error raised during the moves leaves the accelerometer measuring.
 - **Runtime-confirmed (2026-11-12, issue 274 `klippy.log`, Plus 5 `01.01.02.01`):** after a resonance test failed during its moves, the LIS2DW kept measuring for 1017 s, the internal client's 10000-batch limit, with the toolhead board's `mcu_awake` at 0.735 against 0.001 idle.
 - **Harness-recovered (QIDI `01.01.07.01` `Move` and `LookAheadQueue` with a fake toolhead, Max 4 settings):** QIDI's `calc_junction` limits a junction between two moves along the same line by its centripetal term, which upstream removed in `847331260`. On the sweeping test's 0.003 mm split moves at about 120 mm/s, that planned about 73 mm/s; with upstream's junction calculation and next-junction limit, every move boundary of a 5–133 Hz run matched the intended speed within 0.002 mm/s and the run took its intended 128.3 s.
 - **Runtime-confirmed (2026-11-08, Max 4 `01.01.07.01`, LIS2DW, `accel_per_hz: 150`):** two runs per test per axis. Y: both tests recommended `mzv` 41.0 Hz, main peak 39.2 Hz, second 47.0 Hz. X: QIDI's test `mzv` 54.2 Hz, the sweeping test `mzv` 53.6 Hz, main peak 51.7 Hz, second near 100 Hz; the sweeping test measured 14–32% more X response in 58–110 Hz, moving the fitted `ei` from 42.6 Hz to about 65 Hz. Each test repeated its recommendation exactly; repeat spectra differed by 0.7–4.5%, and the share below 20 Hz matched between tests. The sweeping test at `ACCEL_PER_HZ=60` put X's main peak at 53.2 Hz and recommended `mzv` 54.4 Hz.

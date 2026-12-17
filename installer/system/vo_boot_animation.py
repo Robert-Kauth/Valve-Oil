@@ -27,7 +27,10 @@ import zlib
 ANIMATION = None
 
 FRAMEBUFFER = "/dev/fb0"
-PRINTER_DATA = "/home/qidi/printer_data"
+# The printer user's home, found as installer/runtime/printer_home.py finds it.
+HOME = os.environ.get("VO_PRINTER_HOME") or next(
+    (home for home in ("/home/qidi", "/home/mks") if os.path.isdir(f"{home}/printer_data")), "/home/qidi")
+PRINTER_DATA = f"{HOME}/printer_data"
 # A firmware update resuming at boot, or an install, shows its own screen.
 SCREEN_OWNERS = (".vo_firmware_update_pending.json", ".vo_install_screen")
 APP = b"qidiclient"

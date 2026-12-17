@@ -10,6 +10,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 from .errors import InstallerError
+from .printer_home import HOME
 
 
 # Package-built web front ends that nginx serves from their own directories. Each is a pinned zip archive that is
@@ -121,14 +122,14 @@ class StaticBuild:
 FLUIDD = StaticBuild(
     operation="fluidd_build",
     name="Fluidd",
-    destination="/home/qidi/vo-fluidd",
+    destination=f"{HOME}/vo-fluidd",
     marker=".vo-fluidd",
 )
 # Valve Oil UI, built from ui/ when the release bundle is built, and served beside Fluidd under /valve-oil/.
 VALVE_OIL_UI = StaticBuild(
     operation="valve_oil_ui",
     name="Valve Oil UI",
-    destination="/home/qidi/vo-valve-oil-ui",
+    destination=f"{HOME}/vo-valve-oil-ui",
     marker=".vo-valve-oil-ui",
 )
 

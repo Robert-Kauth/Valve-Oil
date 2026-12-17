@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .errors import InstallerError
 from .naming import has_marker
+from .printer_home import USER
 
 MAGIC = b"VOBA"
 VERSION = 1
@@ -57,7 +58,7 @@ ConditionPathExists={PLAYER_FILE}
 
 [Service]
 Type=simple
-User=qidi
+User={USER}
 SupplementaryGroups=video
 ExecStart=/usr/bin/python3 -I -S {PLAYER_FILE}
 TimeoutStopSec=5

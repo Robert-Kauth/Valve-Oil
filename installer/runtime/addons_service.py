@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .errors import InstallerError
 from .naming import has_marker
+from .printer_home import USER
 
 
 # Fluidd's Add-ons settings reach a package-owned service through the Fluidd nginx site (see remote_screen.NGINX_BLOCK).
@@ -33,7 +34,7 @@ ConditionPathExists={SERVER_FILE}
 
 [Service]
 Type=simple
-User=qidi
+User={USER}
 ExecStart=/usr/bin/python3 -I {SERVER_FILE}
 Restart=on-failure
 RestartSec=10
